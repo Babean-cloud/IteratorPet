@@ -225,7 +225,8 @@ class PetWindow(PetCanvas):
         self.agent = AgentRunner(lambda: self.llm_client(timeout=90.0),
                                  auto_read_only=bool(getattr(config, "auto_approve_readonly", True)),
                                  web=self._web_tools,
-                                 auto_all=lambda: bool(getattr(self.config, "auto_approve_all", False)))
+                                 auto_all=lambda: bool(getattr(self.config, "auto_approve_all", False)),
+                                 env_fn=self._runner_env, grants=self.grants, config=config)
         self.tasks = TaskRunner(find_dsh(getattr(config, "dsh_path", "")),
                                 api_key_fn=lambda: llm_api_key(self.config),
                                 launch=getattr(config, "dsh_launch", "hidden-console"),
@@ -946,6 +947,14 @@ class PetWindow(PetCanvas):
 
         return WebTools(self.config.search_provider, self.config.search_api_key, self.config.search_base_url)
 
+    def _runner_env(self):
+        """委托任务 / 习惯运行器用的“地图”：每次现算，设置改了不用重启（和对话的环境卡片同一来源）。"""
+        from ..brain.tools.paths import Env
+
+        root = getattr(self.habits, "root", None)
+        task = self.task_workspace()
+        return Env(Path(root) if root else None, Path(task) if task else None, self.grants)
+
     def task_workspace(self) -> str:
         from ..brain.tasks import default_workspace
 
@@ -1174,7 +1183,8 @@ class PetWindow(PetCanvas):
                 habit_scheduler=HabitScheduler(self.habits, self.habit_state, getattr(cfg, "cheap_hours", ""),
                                                watcher=Watcher()),
                 habit_runner=HabitRunner(lambda: self.llm_client(timeout=90.0), self.habits, self.habit_state,
-                                         web_fn=self._web_tools, grants=self.grants, config=cfg),
+                                         web_fn=self._web_tools, grants=self.grants, config=cfg,
+                                         env_fn=self._runner_env),
                 grants=self.grants,
             )
             self.director.task_busy_fn = lambda: self.task_busy          # 委托任务在跑时，习惯任务排队

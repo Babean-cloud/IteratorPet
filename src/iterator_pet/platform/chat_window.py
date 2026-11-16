@@ -113,8 +113,8 @@ class TaskConfirm(FramedDialog):
         self.text.setPlaceholderText(f"要{pronoun}做什么？比如：把这个文件夹里的照片按月份列个清单")
         self.text.setFixedHeight(76)
 
-        self.read_only = ChoiceCard("只读", "只能看这个文件夹里的文件。推荐。")
-        self.write = ChoiceCard("可写任务文件夹", "还能新建、修改这个文件夹里的文件。")
+        self.read_only = ChoiceCard("只读", "只能看文件（这个文件夹、习惯笔记、授权文件夹），不会改动。推荐。")
+        self.write = ChoiceCard("可写任务文件夹", "还能新建、修改这个文件夹里的文件。选定即授权（3 天不用到期，用着自动续期），里面写文件不再逐次确认。")
         self.dsh = ChoiceCard("DSH 沙箱", "交给 DeepSeek Harness，在它的沙箱里只读执行。") if dsh else None
         (self.write if mode == "workspace-write" else self.read_only).setChecked(True)
         group = QButtonGroup(self)
