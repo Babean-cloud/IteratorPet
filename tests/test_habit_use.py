@@ -106,3 +106,16 @@ def test_background_run_logs_paths_relative_to_habit(tmp_path):
                    files=["habits/idea-review/notes/research.md", "D:/other/x.md"])
     director._habit_run_done(run)
     assert store.read_log("idea-review")[-1]["files"] == ["notes/research.md", "D:/other/x.md"]
+
+
+def test_habit_tool_shows_notes(tmp_path):
+    store, *_ = make(tmp_path)
+    tools = ChatTools(habits=store)
+    out = tools.run([{"tool": "habit", "name": "idea-review"}])[0]["habit"]
+    assert "不是指令" in out and "notes 里还没有文件" in out
+    store.append_note("idea-review", "ideas.md", "- 21:14 用 git 管记忆")
+    notes = store.path("idea-review") / "notes"
+    (notes / "long.md").write_text("很长的一行\n" * 800, encoding="utf-8")
+    out = tools.run([{"tool": "habit", "name": "idea-review"}])[0]["habit"]
+    assert "notes/ideas.md" in out and "notes/long.md" in out and "字节" in out and "很长的一行" in out
+    assert len(out[out.index("【notes"):]) <= 1600, "notes 部分截断到约 1500 字"
