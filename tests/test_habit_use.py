@@ -95,3 +95,14 @@ def test_habit_tool(tmp_path):
     assert "## 记下想法" in out and '"schema": 1' in out and "帮我记想法" in out
     assert tools.run([{"tool": "habit", "name": "nope"}])[0]["habit"] == "没有这个习惯。"
     assert ChatTools().run([{"tool": "habit", "name": "x"}])[0]["habit"] == "没有习惯可查。"
+
+
+def test_background_run_logs_paths_relative_to_habit(tmp_path):
+    """后台任务的日志 files 和内联记一笔一样，写相对习惯文件夹的路径（旧日志不改）。"""
+    from iterator_pet.brain.habits.runner import HabitRun
+
+    store, state, director, sim = make(tmp_path)
+    run = HabitRun(name="idea-review", title="想法回顾", trigger_id="review", state="done", summary="好了",
+                   files=["habits/idea-review/notes/research.md", "D:/other/x.md"])
+    director._habit_run_done(run)
+    assert store.read_log("idea-review")[-1]["files"] == ["notes/research.md", "D:/other/x.md"]

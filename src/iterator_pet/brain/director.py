@@ -1571,8 +1571,13 @@ class Director:
             if self.usage is not None:
                 self.usage.record(usage, source="habit")
         ok = run.state != "failed"
+        prefix = f"habits/{run.name}/"          # 运行器给的是相对工作区的路径；日志统一写相对习惯文件夹（和内联记一笔一致）
+        files = []
+        for f in run.files:
+            f = str(f).replace("\\", "/")
+            files.append(f[len(prefix):] if f.startswith(prefix) else f)
         row = {"trigger": run.trigger_id, "kind": run.kind, "tokens": run.tokens, "steps": run.steps,
-               "result": run.state, "summary": run.summary[:200], "files": run.files}
+               "result": run.state, "summary": run.summary[:200], "files": files}
         if run.kind == "script":
             row["output"] = run.output
         self.habits.append_log(run.name, row)

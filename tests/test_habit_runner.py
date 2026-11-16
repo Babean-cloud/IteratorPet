@@ -254,7 +254,7 @@ def test_director_runs_the_task_logs_commits_and_speaks(tmp_path):
     rig.tick(0.1)
     (row,) = rig.store.read_log("idea-review")
     assert row["kind"] == "task" and row["result"] == "done" and row["tokens"] == 200
-    assert row["files"] == ["habits/idea-review/notes/digest.md"] and row["trigger"] == "digest"
+    assert row["files"] == ["notes/digest.md"] and row["trigger"] == "digest"
     assert rig.state.day_tokens("idea-review") == 200 and rig.state.fail_streak("idea-review") == 0
     assert rig.said == ["……资料备好了。"]
     fire(rig, hour=2, minute=30)
