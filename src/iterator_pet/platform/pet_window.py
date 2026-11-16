@@ -182,6 +182,13 @@ class PetWindow(PetCanvas):
         from ..brain.habits.grants import GrantStore
 
         self.grants = GrantStore(config=config)
+        from ..brain.habits.store import migrate_nested_workspace
+
+        moved = migrate_nested_workspace(workspace_path(config))      # 旧版留下的 habits/habits：自动迁回上一层，旧目录改名留底
+        if moved is not None:
+            config.workspace_dir = str(moved)
+            save(config)
+            self._habit_migrated = moved
         self.habits = HabitStore(workspace_path(config), day_cap=int(getattr(config, "llm_daily_token_cap", 0) or 0),
                                  default_budget=getattr(config, "habit_default_budget", None), state=self.habit_state)
         from ..brain.pearl_media import PearlMaker
@@ -1205,6 +1212,10 @@ class PetWindow(PetCanvas):
         folder = character_dir(self.character)
         self.memory = Memory(folder / "memory.json")
         self.chatlog = ChatLog(folder / "chat.jsonl")
+        moved = getattr(self, "_habit_migrated", None)
+        if moved is not None:
+            self._habit_migrated = None
+            self.chatlog.add("system", f"习惯工作区原来多套了一层 habits/habits，已自动迁到 {moved}；旧文件夹改名为 habits.旧-日期，留作备份。")
         self.context = Context(folder / "context.json")
         self.pearls = PearlStore(folder / "pearls")
         self.simulation.pearls.reading = None

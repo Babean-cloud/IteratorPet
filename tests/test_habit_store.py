@@ -287,3 +287,39 @@ def test_default_budget_from_config(tmp_path):
     assert store.default_budget == {"run_tokens": 30000, "run_steps": 20, "day_tokens": 5000}
     habit = store.write("idea-review", SKILL, CONFIG, "x", kind="create")
     assert habit.config["budget"]["day_tokens"] == 5000
+
+
+# ---------------------------------------------------------------- habits/habits 嵌套（快修 #3）
+
+def _mk_habit(folder):
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text(SKILL, encoding="utf-8")
+    (folder / "habit.json").write_text(json.dumps(CONFIG), encoding="utf-8")
+    (folder / "notes").mkdir()
+    (folder / "notes" / "a.md").write_text("笔记", encoding="utf-8")
+
+
+def test_normalize_choice_uses_parent(tmp_path):
+    ws = tmp_path / "IteratorWS"
+    _mk_habit(ws / "habits" / "idea")
+    assert S.normalize_workspace_choice(ws / "habits") == (ws, True)
+    assert S.normalize_workspace_choice(ws) == (ws, False)
+    empty = tmp_path / "x" / "habits"
+    empty.mkdir(parents=True)
+    assert S.normalize_workspace_choice(empty) == (empty, False), "空的 habits 文件夹不动"
+    (tmp_path / "y" / "habits" / "habits").mkdir(parents=True)
+    assert S.normalize_workspace_choice(tmp_path / "y" / "habits")[1] is True
+
+
+def test_migrate_nested(tmp_path):
+    ws = tmp_path / "IteratorWS"
+    root = ws / "habits"                      # 用户把 habits 文件夹选成了工作区
+    _mk_habit(root / "habits" / "idea")
+    moved = S.migrate_nested_workspace(root, now=lambda: datetime(2026, 11, 16))
+    assert moved == ws
+    assert (ws / "habits" / "idea" / "SKILL.md").is_file() and (ws / "habits" / "idea" / "notes" / "a.md").is_file()
+    assert (ws / "habits.旧-20261116" / "habits" / "idea" / "SKILL.md").is_file(), "旧目录留作备份"
+    assert not (ws / "habits" / "habits").exists()
+    assert HabitStore(ws).exists("idea")
+    assert S.migrate_nested_workspace(ws / "habits") is None, "迁完不会再触发"
+    assert S.migrate_nested_workspace(ws) is None

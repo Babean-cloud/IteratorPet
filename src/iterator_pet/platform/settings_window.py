@@ -258,6 +258,15 @@ class SettingsWindow(FramedWindow):
     def save(self) -> None:
         values = self.values()
         store = getattr(self.window, "habits", None)
+        fixed_note = ""
+        chosen = (values.get("workspace_dir") or "").strip()
+        if chosen:
+            from ..brain.habits.store import normalize_workspace_choice
+
+            fixed, was_fixed = normalize_workspace_choice(chosen)
+            if was_fixed:
+                values["workspace_dir"] = str(fixed)
+                fixed_note = f"你选的是 habits 文件夹本身，已改用它的上一层：{fixed}。"
         if store is not None and not self.window.config.workspace_dir \
                 and values.get("workspace_dir") == str(store.root):
             values["workspace_dir"] = ""             # 默认位置只用于显示，保存别的设置时不把默认值写死
@@ -269,6 +278,8 @@ class SettingsWindow(FramedWindow):
         changed, bad = apply_values(self.window.config, values)
         restart = self.window.apply_settings(changed)
         parts = ["已保存。"] if changed or not bad else []
+        if fixed_note:
+            parts.append(fixed_note)
         if bad:
             parts.append(f"这几项填得不对，没改：{'、'.join(bad)}。")
         if restart:

@@ -56,6 +56,58 @@ def workspace_path(cfg=None) -> Path:
     return Path(custom).expanduser() if custom else default_workspace()
 
 
+def _has_habits(folder: Path) -> bool:
+    """folder 下有没有至少一个习惯文件夹（含 SKILL.md）。"""
+    try:
+        return any((d / "SKILL.md").is_file() for d in folder.iterdir() if d.is_dir())
+    except OSError:
+        return False
+
+
+def normalize_workspace_choice(chosen: Path | str) -> tuple[Path, bool]:
+    """设置里选"习惯工作区"时纠正一种常见误选：选中了叫 habits 的文件夹本身（里面已有习惯，或有 habits/ 子目录、.git），
+    程序又会在它下面建一层 habits/，变成 habits/habits。这种情况改用它的上一层。返回（实际路径, 是否纠正过）。"""
+    path = Path(chosen)
+    if path.name.lower() != "habits" or path.parent == path:
+        return path, False
+    if _has_habits(path) or (path / "habits").is_dir() or (path / ".git").exists():
+        return path.parent, True
+    return path, False
+
+
+def migrate_nested_workspace(root: Path | str, git=None, now=datetime.now) -> Path | None:
+    """启动时检测已有的嵌套：工作区 root 叫 habits，且 root/habits/<习惯>/SKILL.md 存在（即 habits/habits/<习惯>）。
+    做法：把习惯完整复制到 <上一层>/habits.新-临时，校验 SKILL.md 和 habit.json 都在，再把整个旧 root 改名为
+    habits.旧-<日期> 留作备份（不删，里面的 .git 历史也在），临时目录改名成 <上一层>/habits；有 git 就提交一次。
+    成功返回新的工作区（上一层）；没有嵌套或中途失败返回 None（旧数据原样不动）。"""
+    root = Path(root)
+    nested = root / "habits"
+    if root.name.lower() != "habits" or root.parent == root or not nested.is_dir() or not _has_habits(nested):
+        return None
+    parent = root.parent
+    stage = parent / "habits.新-临时"
+    backup = parent / f"habits.旧-{now().strftime('%Y%m%d')}"
+    n = 1
+    while backup.exists():
+        n += 1
+        backup = parent / f"habits.旧-{now().strftime('%Y%m%d')}-{n}"
+    try:
+        if stage.exists():
+            shutil.rmtree(stage)
+        shutil.copytree(nested, stage)
+        for src in nested.iterdir():
+            if (src / "SKILL.md").is_file() and not ((stage / src.name / "SKILL.md").is_file()
+                                                     and (not (src / "habit.json").is_file() or (stage / src.name / "habit.json").is_file())):
+                raise OSError(f"复制校验失败：{src.name}")
+        root.rename(backup)
+        stage.rename(parent / "habits")
+    except OSError:
+        return None
+    store = HabitStore(parent, git=git or find_git, now=now)
+    store.commit("从嵌套的 habits/habits 迁移过来（旧目录留在 " + backup.name + "）")
+    return parent
+
+
 def find_git() -> str | None:
     found = shutil.which("git")
     if found:
