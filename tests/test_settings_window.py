@@ -101,3 +101,10 @@ def test_settings_can_open_again_after_close(monkeypatch):
     assert window._settings is not None and window._settings is not first
     assert window._settings.isVisible()
     window._settings.close()
+
+
+def test_two_workspace_fields_are_named_apart():
+    by_key = {f.key: f for f in S.FIELDS}
+    assert by_key["task_workspace"].label == "委托任务的默认文件夹"
+    assert by_key["workspace_dir"].label == "习惯工作区"
+    assert "不是一回事" in by_key["task_workspace"].hint and "不是一回事" in by_key["workspace_dir"].hint
