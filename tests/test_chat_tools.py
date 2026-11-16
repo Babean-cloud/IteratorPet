@@ -1,4 +1,4 @@
-"""对话主循环里的只读工具（harness 阶段 C）：need → 本地取 → 再问；最多两轮；先开口再说结论。"""
+"""对话主循环里的只读工具（harness 阶段 C）：need → 本地取 → 再问；最多三轮（H17）；先开口再说结论。"""
 
 from __future__ import annotations
 
@@ -67,12 +67,12 @@ def test_autonomous_wake_does_not_blurt_the_first_half():
     assert "没有提醒" in json.loads(client.calls[1][0][-1]["content"])["tool_results"]["reminders"]
 
 
-def test_at_most_two_rounds_and_need_is_dropped():
+def test_at_most_three_rounds_and_need_is_dropped():
     client = Script({"say": None, "need": "read_screen"})            # 一直想查
     director = Director(client)
     _, action, usages, *_ = _run(director, "chat", ChatTools(perception=Eyes()))
-    assert len(client.calls) == 3 and len(usages) == 3
-    assert "最后一次" in json.loads(client.calls[2][0][-1]["content"])["note"]
+    assert len(client.calls) == 4 and len(usages) == 4
+    assert "最后一次" in json.loads(client.calls[3][0][-1]["content"])["note"]
     assert "need" not in action
 
 

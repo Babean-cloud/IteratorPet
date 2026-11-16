@@ -5,17 +5,20 @@
 "need" 字段只是 JSON 里多一项，system prompt 不变，缓存照样命中。
 
 全部只读，跑在工作线程：读屏幕文字、截当前窗口给看图模型（要开了看图、窗口不是隐私窗口）、
-翻旧对话和珍珠、看提醒 / 心事、查地点簿。动手的事照旧只能走 ``task``。
+翻旧对话和珍珠、看提醒 / 心事、查地点簿、列目录 / 读文件 / 搜文件（``tools/fs.py``，范围只限习惯工作区、
+任务文件夹、授权文件夹，H15）。动手的事照旧只能走 ``task``。
 """
 
 from __future__ import annotations
 
 import json
 
-TOOLS = ("read_screen", "look_screen", "recall", "reminders", "place", "habit")
-MAX_ROUNDS = 2              # 最多查几轮（加上最后那次回复，一次被叫醒最多 3 次请求）
+TOOLS = ("read_screen", "look_screen", "recall", "reminders", "place", "habit", "list_dir", "read_file", "search")
+MAX_ROUNDS = 3              # 最多查几轮（加上最后那次回复，一次被叫醒最多 4 次请求；H17：读文件常要先列目录再读）
 MAX_PER_ROUND = 2           # 一轮最多几个工具
 RESULT_CHARS = 2400         # 单个结果最多多少字（屏幕文字可能很长）
+FILE_CHARS = 1500           # 文件类工具的结果上限（比委托任务里的小）
+TOKEN_CAP = 30_000          # 一次被叫醒所有请求加起来的 token 上限：到了就强制给最终回复
 
 
 def needs(action: dict) -> list[dict]:
@@ -35,7 +38,7 @@ class ChatTools:
     """主线程里建（拿好引用和当前窗口），工作线程里调。"""
 
     def __init__(self, perception=None, chatlog=None, pearls=None, reminders=None, errands=None,
-                 memory=None, look=None, habits=None):
+                 memory=None, look=None, habits=None, env=None):
         self.perception = perception
         self.chatlog = chatlog
         self.pearls = pearls
@@ -45,6 +48,11 @@ class ChatTools:
         self.habits = habits                 # HabitStore（可以没有）
         self.look = look                     # () -> JPEG bytes | None；没开看图就是 None
         self.looked = False
+        self.files = None                    # 列 / 读 / 搜文件（tools.fs.ReadTools）；没有环境就没有这三个工具
+        if env is not None:
+            from .tools.fs import ReadTools
+
+            self.files = ReadTools(env, "chat", FILE_CHARS)
 
     @property
     def can_look(self) -> bool:
@@ -131,6 +139,20 @@ class ChatTools:
         return (f"【SKILL.md】\n{(habit.path / 'SKILL.md').read_text(encoding='utf-8')}\n"
                 f"【habit.json】\n{json.dumps(habit.config, ensure_ascii=False)}\n"
                 "【最近的原话】\n" + "\n".join(habit.requests) + "\n" + self._notes_view(habit.path))
+
+    NO_FILES = "现在没有可读的文件环境（没有习惯工作区、任务文件夹），读不了文件。"
+
+    def _list_dir(self, item) -> str:
+        return self.files.list_dir(item.get("path")) if self.files is not None else self.NO_FILES
+
+    def _read_file(self, item) -> str:
+        if self.files is None:
+            return self.NO_FILES
+        number = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None      # noqa: E731
+        return self.files.read_file(item.get("path"), number(item.get("limit")), number(item.get("offset")) or 0)
+
+    def _search(self, item) -> str:
+        return self.files.search(item.get("query"), item.get("where")) if self.files is not None else self.NO_FILES
 
     @staticmethod
     def _notes_view(folder, limit: int = 1500) -> str:

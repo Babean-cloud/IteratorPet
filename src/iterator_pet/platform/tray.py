@@ -158,7 +158,8 @@ def add_ai_actions(menu: QMenu, window) -> None:
     said = getattr(getattr(window, "director", None), "last_said", None)
     if said:
         # 「它为什么开口」：上一句的原因一眼可见，点开 AI 状态看详细（当时在想什么、在看什么）
-        action_why = QAction(f"上一句（{said['time']}）为什么说：{said['why'][:24]}", menu)
+        basis = f"（依据 {len(said['sources'])} 个文件）" if said.get("sources") else ""
+        action_why = QAction(f"上一句（{said['time']}）为什么说：{said['why'][:24]}{basis}", menu)
         action_why.triggered.connect(window.show_ai_panel)
         menu.addAction(action_why)
 

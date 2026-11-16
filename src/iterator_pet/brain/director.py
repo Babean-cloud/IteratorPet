@@ -99,6 +99,16 @@ def parse_action(text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def clean_sources(raw) -> list[str]:
+    """回复里的 ``sources``（依据的文件路径）：规整成最多 5 条、每条 ≤200 字的字符串列表。程序不核对真假，只原样记下。"""
+    raw = [raw] if isinstance(raw, str) else (raw if isinstance(raw, list) else [])
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, str) and item.strip() and item.strip()[:200] not in out:
+            out.append(item.strip()[:200])
+    return out[:5]
+
+
 def _text_only(message: dict) -> dict:
     """消息里如果有图块，只留文字（查工具的后几轮用普通模型，带着图会被拒）。"""
     content = message.get("content")
@@ -436,8 +446,9 @@ class Director:
         self.context.since_reflect += 1
 
     # -- 说话闸门 -----------------------------------------------------------
-    def _say(self, sim, text, direct: bool, why: str | None = None, thought: str | None = None) -> bool:
-        """``why`` / ``thought``：说出口后记进 ``last_said``，给用户看"它为什么这么说"。"""
+    def _say(self, sim, text, direct: bool, why: str | None = None, thought: str | None = None,
+             sources: list[str] | None = None) -> bool:
+        """``why`` / ``thought`` / ``sources``：说出口后记进 ``last_said``，给用户看"它为什么这么说"、依据哪些文件。"""
         if not isinstance(text, str) or not text.strip():
             return False
         now = self.clock()
@@ -457,7 +468,8 @@ class Director:
             window = self.perception.describe() if self.perception is not None else None
             self.last_said = {"text": text, "why": why or "没记下原因", "time": self.wall().strftime("%H:%M"),
                               "thought": thought if thought is not None else self.thought,
-                              "window": f"{window['app']}：{window['title']}" if window else None}
+                              "window": f"{window['app']}：{window['title']}" if window else None,
+                              "sources": list(sources or [])}
             if not direct:
                 self._last_auto_say = now
                 window = self.perception.describe() if self.perception is not None else None
@@ -1015,15 +1027,17 @@ class Director:
         brief = json.dumps(compact, ensure_ascii=False)
         messages = [{"role": "system", "content": system_prompt(sim.appearance.key)}]
         catalogue = self.habits.catalogue() if self.habits is not None else ""   # 习惯目录：不常变，吃缓存
+        card = self._environment_card()                    # 环境卡片：每次用当前真实值现算，没变就逐字相同
         if self.memory is not None:
             chat_lines = [chat_line(e) for e in window]
             pearl_lines = self.pearls.prompt_lines() if self.pearls is not None else None
             messages.append({"role": "system", "content": self.memory.prompt_block(
                 self.talkativeness, chat_lines, pearl_lines)
                 + "\n" + self.relation.prompt_text(sim.appearance.key)
-                + ("\n" + catalogue if catalogue else "")})
-        elif catalogue:
-            messages.append({"role": "system", "content": catalogue})
+                + ("\n" + catalogue if catalogue else "")
+                + ("\n" + card if card else "")})
+        elif catalogue or card:
+            messages.append({"role": "system", "content": "\n".join(part for part in (catalogue, card) if part)})
         messages.extend(self.context.turns)
         messages.append(user_msg)
 
@@ -1059,7 +1073,25 @@ class Director:
                 mode, key = self.screen_vision_mode, (w.hwnd, w.title)
                 look = lambda: p.capture_vision(mode, key)       # noqa: E731
         return ChatTools(p, self.chatlog, self.pearls, self.reminders, self.errands, self.memory, look,
-                         habits=self.habits)
+                         habits=self.habits, env=self._tool_env())
+
+    def _tool_env(self):
+        """对话里读文件用的“地图”（习惯工作区、委托任务的默认文件夹、授权表），按当前真实值现建。"""
+        from pathlib import Path
+
+        from .tools.paths import Env
+
+        root = getattr(self.habits, "root", None)
+        task = self.task_workspace
+        return Env(Path(root) if root else None, Path(task) if task else None, self.grants)
+
+    def _environment_card(self) -> str:
+        from .tools.card import environment_card
+
+        try:
+            return environment_card(self._tool_env(), self.habits)
+        except (OSError, ValueError, KeyError):         # 读盘出错不能拖垮请求：当没有卡片
+            return ""
 
     def _run(self, reason: str, messages: list[dict], brief: str, fold_upto, image=None,
              user_text: str | None = None, tools=None) -> None:
@@ -1068,7 +1100,8 @@ class Director:
             text, usages = self._first_reply(reason, messages, fold_upto, image)
             action = parse_action(text)
             if tools is not None:
-                action, more = self._tool_rounds(reason, messages, text, action, tools)
+                action, more = self._tool_rounds(reason, messages, text, action, tools,
+                                                 spent=sum(_total_tokens(one) for one in usages))
                 usages += more
             self._results.put((reason, action, usages, None, brief, fold_upto, user_text))
         except Exception as exc:                       # noqa: BLE001 —— 任何失败都不许炸主线程
@@ -1076,9 +1109,11 @@ class Director:
         finally:
             self._busy = False
 
-    def _tool_rounds(self, reason: str, messages: list[dict], text: str, action: dict, tools) -> tuple[dict, list]:
-        """模型在回复里填了 need：本地取来结果，再问一次，最多 ``MAX_ROUNDS`` 轮。"""
-        from .chat_tools import MAX_ROUNDS, needs
+    def _tool_rounds(self, reason: str, messages: list[dict], text: str, action: dict, tools,
+                     spent: int = 0) -> tuple[dict, list]:
+        """模型在回复里填了 need：本地取来结果，再问一次，最多 ``MAX_ROUNDS`` 轮；
+        整次请求（含第一次）加起来超过 ``TOKEN_CAP`` 就强制这一轮给最终回复。``spent`` = 已经用掉的 token。"""
+        from .chat_tools import MAX_ROUNDS, TOKEN_CAP, needs
 
         usages: list = []
         history = [_text_only(m) for m in messages]
@@ -1090,7 +1125,7 @@ class Director:
             if reason in DIRECT_REASONS and isinstance(said, str) and said.strip():
                 self._interim.put(said)              # 先开口（"等等，我看看"），查完再说结论
             results, image = tools.run(items)
-            last = round_no == MAX_ROUNDS
+            last = round_no == MAX_ROUNDS or spent >= TOKEN_CAP
             follow = {"tool_results": results,
                       "note": ("这是最后一次，给完整回复，不能再填 need。" if last
                                else "查到的结果；需要的话还能再查一轮，查够了就给完整回复。")}
@@ -1117,10 +1152,13 @@ class Director:
                 reply = self.client.complete(history, max_tokens=700)
             text, usage = reply if isinstance(reply, tuple) else (reply, {})
             usages.append(usage)
+            spent += _total_tokens(usage)
             action = parse_action(text)
             checked = action.setdefault("checked", [])    # 进对话历史：下一轮知道自己刚查过什么
             if isinstance(checked, list):
                 checked += [k for k in results if k not in checked]
+            if last:
+                break
         action.pop("need", None)
         return action, usages
 
@@ -1245,7 +1283,8 @@ class Director:
         thought_now = action.get("thought") if isinstance(action.get("thought"), str) else None
         direct = reason in DIRECT_REASONS or (
             reason == "habit" and (self._habit_inflight or {}).get("priority") == "high")
-        spoke = self._say(sim, said, direct=direct, why=why, thought=thought_now)
+        spoke = self._say(sim, said, direct=direct, why=why, thought=thought_now,
+                          sources=clean_sources(action.get("sources")))
         if reason == "habit":
             self._habit_finished(True, said=said if spoke and isinstance(said, str) else "（没说出口）",
                                  tokens=getattr(self, "_habit_tokens", 0))
