@@ -17,6 +17,14 @@ class FileDenied(ValueError):
     pass
 
 
+class EnvBinding:
+    """U2：让 ``HabitFiles`` 改用共用的路径解析 / 权限判断（brain/tools）。
+    ``env`` 是当前的“地图”，``who`` 是 task / habit，``scope`` / ``habit`` 是习惯的写入档位和名字。"""
+
+    def __init__(self, env, who: str = "habit", scope: str | None = None, habit: str | None = None):
+        self.env, self.who, self.scope, self.habit = env, who, scope, habit
+
+
 class HabitFiles:
     def __init__(self, root: str | Path, grants: GrantStore | None = None, config=None, now=datetime.now):
         self.root = Path(os.path.realpath(root))
@@ -25,7 +33,29 @@ class HabitFiles:
         self.now = now
         self.usage_path = config_dir() / "grants_outside_usage.json"
 
-    def _target(self, path: str) -> tuple[Path, str]:
+    def _target_env(self, path: str, action: str, bind: EnvBinding) -> tuple[Path, str]:
+        """共用层的版本：``paths.resolve`` + ``policy.decide``；返回 (真实路径, workspace / grant / new)。"""
+        from ..tools.paths import GRANT, OTHER, TASK, WORKSPACE, PathError, resolve
+        from ..tools.policy import ALLOW, decide
+
+        try:
+            resolved = resolve(bind.env, path)
+        except PathError as exc:
+            raise FileDenied(str(exc)) from None
+        verdict, reason = decide(bind.who, action, resolved.path, bind.env, scope=bind.scope, habit=bind.habit)
+        if verdict != ALLOW:
+            raise FileDenied(reason)
+        if resolved.kind == WORKSPACE:
+            return resolved.path, "workspace"
+        if resolved.kind in (TASK, GRANT):
+            return resolved.path, "grant"                 # 任务文件夹视为授权（H14）
+        if not resolved.path.parent.is_dir() and action == "write":
+            raise FileDenied("外部新建文件要求父文件夹已存在")
+        return resolved.path, "new"
+
+    def _target(self, path: str, action: str = "write", bind: EnvBinding | None = None) -> tuple[Path, str]:
+        if bind is not None:
+            return self._target_env(path, action, bind)
         raw = str(path or "").strip()
         if not raw:
             raise FileDenied("path 是空的")
@@ -86,15 +116,20 @@ class HabitFiles:
         self.usage_path.parent.mkdir(parents=True, exist_ok=True)
         self.usage_path.write_text(json.dumps({"day": today, "bytes": used + size}), encoding="utf-8", newline="\n")
 
-    def write(self, path: str, content: str) -> Path:
-        target, kind = self._target(path)
+    def backup(self, target: Path) -> None:
+        """覆盖前存旧版本（委托任务的导出也用）。"""
+        self._backup(target)
+
+    def write(self, path: str, content: str, bind: EnvBinding | None = None) -> Path:
+        target, kind = self._target(path, "write", bind)
         if target.is_dir():
             raise FileDenied("这是个目录")
         if kind == "workspace":
-            from .runner import check_write
+            if bind is None:
+                from .runner import check_write
 
-            # grants 档在工作区内等同 workspace 档；习惯本体仍然受保护。
-            target = check_write(self.root, "", "workspace", path)
+                # grants 档在工作区内等同 workspace 档；习惯本体仍然受保护。
+                target = check_write(self.root, "", "workspace", path)
         elif kind == "grant":
             if target.exists():
                 if not target.is_file():
@@ -114,15 +149,15 @@ class HabitFiles:
             return target
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8", newline="\n")
-        if kind == "grant":
+        if kind == "grant" and self.grants is not None:
             self.grants.use(target)
         return target
 
-    def delete(self, path: str) -> Path:
-        target, kind = self._target(path)
+    def delete(self, path: str, bind: EnvBinding | None = None) -> Path:
+        target, kind = self._target(path, "delete", bind)
         if kind == "new":
             raise FileDenied("未授权文件夹里的已有文件不能删除")
-        if kind == "workspace":
+        if kind == "workspace" and bind is None:
             from .runner import check_write
 
             target = check_write(self.root, "", "workspace", path)
@@ -138,7 +173,7 @@ class HabitFiles:
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(target, copy)
             target.unlink()
-        if kind == "grant":
+        if kind == "grant" and self.grants is not None:
             self.grants.use(target)
         return target
 

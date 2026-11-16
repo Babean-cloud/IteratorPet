@@ -243,7 +243,7 @@ def test_repeated_lookups_are_not_executed_again(tmp_path):
     task = AgentRunner(lambda: client).start("读", "read-only", str(tmp_path))
     assert _wait(lambda: task.finished)
     results = [m["content"] for m in client.seen[-1] if m["role"] == "tool"]
-    assert results[0] == "内容" and "完全一样" in results[1]
+    assert results[0].endswith("内容") and "完全一样" in results[1]   # U2：结果带“以下是资料”和绝对路径
 
 
 def test_wrap_up_reminder_near_step_limit(tmp_path, monkeypatch):

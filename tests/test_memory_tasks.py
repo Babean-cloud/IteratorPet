@@ -317,7 +317,7 @@ def test_agent_writes_runs_approved_commands_and_finishes(tmp_path):
     assert ran == ["python count.py"], "被拒绝的命令不许跑"
     assert any("拒绝" in note for note in task.log) and any("运行" in note for note in task.log)
     tool_results = [m["content"] for m in client.seen[-1] if m["role"] == "tool"]
-    assert any(r.startswith("拒绝") for r in tool_results), "越界读被拒"
+    assert any(r.startswith(("拒绝", "路径有问题")) for r in tool_results), "越界读被拒"   # U2：改用共用路径层，`..` 跑出任务文件夹报“路径有问题”
     assert len(task.usage) == 6
 
 
