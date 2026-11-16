@@ -3,7 +3,7 @@
 步骤（``do`` 字段）：
 * ``say``      {text, when: "now" | "cursor_near"}  —— cursor_near 最多等 60 s，等不到就算了
 * ``go``       {x, y} 或 {to: "cursor"}             —— 飘过去，到了（或 20 s 超时）进下一步
-* ``park``     {side: left/right/top/bottom/free}   —— 设地盘（持久，见 SimulationState.set_territory）
+* ``park``     {side: left/right/top/bottom/free} 或 {at: top-left/…/{x,y}}   —— 设地盘 / 定点（持久，见 SimulationState.set_territory）
 * ``look``     {at: "cursor" | {x, y}, s}
 * ``follow``   {s}  —— 跟着光标
 * ``meditate`` {s}  —— 原地发呆
@@ -21,7 +21,29 @@ MAX_STEPS = 6
 DURATION_RANGE = (2.0, 300.0)
 SAY_WAIT_LIMIT = 60.0
 GO_TIMEOUT = 20.0
-SAY_MAX_CHARS = 40
+SAY_MAX_CHARS = 90          # 一个气泡最多放多少字（3 行）；更长的按句子拆成几段说，不截断
+
+
+def split_speech(text: str, limit: int = SAY_MAX_CHARS) -> list[str]:
+    """把太长的一段按句末标点拆成几段，每段不超过 ``limit`` 字；实在没有标点才硬切。"""
+    import re
+
+    text = text.strip()
+    if len(text) <= limit:
+        return [text] if text else []
+    pieces = [p for p in re.split(r"(?<=[。！？!?；;…])", text) if p.strip()]
+    out, cur = [], ""
+    for piece in pieces:
+        while len(piece) > limit:              # 一句话本身就太长：硬切
+            out.append(piece[:limit])
+            piece = piece[limit:]
+        if len(cur) + len(piece) > limit and cur:
+            out.append(cur)
+            cur = ""
+        cur += piece
+    if cur.strip():
+        out.append(cur)
+    return [p.strip() for p in out if p.strip()]
 SIDES = ("left", "right", "top", "bottom", "free")
 
 
@@ -118,13 +140,23 @@ class Planner:
             self._say(sim, step)
             return False
         if kind == "park":
+            at = step.get("at")
             side = step.get("side")
-            if side not in SIDES:
+            if isinstance(at, str) and at in getattr(sim, "CORNERS", {}):
+                sim.set_territory(at)                # 角落 = 定点
+            elif isinstance(at, dict) and "x" in at and "y" in at:
+                try:
+                    sim.set_territory(None, spot=(float(at["x"]), float(at["y"])))
+                except (TypeError, ValueError):
+                    return False
+            elif side in SIDES:
+                sim.set_territory(None if side == "free" else side,
+                                  step.get("lo", 0.1), step.get("hi", 0.9))
+            else:
                 return False
-            sim.set_territory(None if side == "free" else side,
-                              step.get("lo", 0.1), step.get("hi", 0.9))
             if self.on_territory is not None:
-                self.on_territory(None if side == "free" else side)
+                config = getattr(sim, "territory_config", None)
+                self.on_territory((config() if callable(config) else side) or None)
             return False
         ticks = int(_seconds(step, 20.0) * C.GAME_HZ)
         if kind == "go":

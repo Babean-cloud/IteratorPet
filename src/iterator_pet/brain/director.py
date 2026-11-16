@@ -29,7 +29,7 @@ from datetime import datetime
 
 from .chatlog import line as chat_line
 from .context import Context
-from .planner import SAY_MAX_CHARS, Planner
+from .planner import SAY_MAX_CHARS, Planner, split_speech
 from .prompt import EVENT_TEXT, system_prompt
 
 URGENT_GAP = 6.0           # 紧急事件 / 用户说话：两次请求至少隔几秒
@@ -180,6 +180,25 @@ def _total_tokens(usage) -> int:
     return int(usage.get("total_tokens") or (usage.get("prompt_tokens", 0) or 0) + (usage.get("completion_tokens", 0) or 0))
 
 
+def speech_parts(value) -> list[tuple[str, float | None]]:
+    """回复里的 ``say``：一句字符串，或者一组段落（字符串或 ``{"text", "s"}``）。
+    规整成 [(文字, 停留秒数或 None)]；单段太长就按句子拆开（不截断）。怎么分、每段停多久，由模型决定。"""
+    items = value if isinstance(value, list) else [value]
+    out: list[tuple[str, float | None]] = []
+    for item in items:
+        text, hold = (item.get("text"), item.get("s")) if isinstance(item, dict) else (item, None)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        try:
+            hold = None if hold is None else float(hold)
+        except (TypeError, ValueError):
+            hold = None
+        pieces = split_speech(text)
+        for k, piece in enumerate(pieces):
+            out.append((piece, hold if k == len(pieces) - 1 else None))
+    return out[:12]                              # 防止失控刷屏；正常一次两三段
+
+
 def say_gap(talkativeness: float) -> float:
     """自主说话的最小间隔（秒）：话量 0 → 170 s，0.5 → 100 s，1 → 30 s。
 
@@ -247,6 +266,8 @@ class Director:
         self._pending_pearls: list[str] = []
         self._pearl_in_flight: str | None = None
         self._reading: list[str] = []              # 读珍珠的几句，一句说完再说下一句
+        self._speech_queue: list[tuple[str, float | None, str]] = []   # 分段说话：后面几段（文字, 秒, 原因）
+        self._next_part = 0.0
         self._next_line = 0.0
         self._reading_done_at: float | None = None
         self.idle_fn = idle_fn or P.idle_seconds
@@ -447,7 +468,7 @@ class Director:
 
     # -- 说话闸门 -----------------------------------------------------------
     def _say(self, sim, text, direct: bool, why: str | None = None, thought: str | None = None,
-             sources: list[str] | None = None) -> bool:
+             sources: list[str] | None = None, hold: float | None = None) -> bool:
         """``why`` / ``thought`` / ``sources``：说出口后记进 ``last_said``，给用户看"它为什么这么说"、依据哪些文件。"""
         if not isinstance(text, str) or not text.strip():
             return False
@@ -461,8 +482,13 @@ class Director:
             if not self.quiet:
                 self.log(f"（刚说过话，这句没说出口：{text.strip()[:30]}）")
             return False
-        text = text.strip()[:SAY_MAX_CHARS]
-        if sim.say(text):
+        pieces = split_speech(text)                  # 太长就按句子拆，后面几段排队说完
+        text = pieces[0]
+        first_hold = None if len(pieces) > 1 else hold
+        if sim.say(text, first_hold) if first_hold is not None else sim.say(text):
+            if len(pieces) > 1:
+                self._speech_queue[:0] = [(p, hold if k == len(pieces) - 2 else None, why or "接着说")
+                                          for k, p in enumerate(pieces[1:])]
             if self.usage is not None and hasattr(self.usage, "note_say"):
                 self.usage.note_say()
             window = self.perception.describe() if self.perception is not None else None
@@ -551,6 +577,7 @@ class Director:
         if now - self._last_save >= SAVE_EVERY:
             self.save()
         self._tick_reading(sim, now)
+        self._tick_parts(sim, now)
 
         if self._busy:
             return
@@ -595,6 +622,14 @@ class Director:
             self._start(sim, self.reason or "idle", None)
 
     # -- 珍珠 ---------------------------------------------------------------
+    def _tick_parts(self, sim, now: float) -> None:
+        """分段说话：上一段的气泡收起、再停一下，才说下一段（和读珍珠同一个节奏）。"""
+        if not self._speech_queue or sim.dialogue.text or now < self._next_part:
+            return
+        text, hold, why = self._speech_queue.pop(0)
+        self._say(sim, text, direct=True, why=why, hold=hold)   # 第一段已经过了闸门，后面接着说
+        self._next_part = now + 0.6
+
     def _tick_reading(self, sim, now: float) -> None:
         """读珍珠的几句一句一句冒：上一句的气泡收起、再停一秒才说下一句。"""
         orbit = getattr(sim, "pearls", None)
@@ -894,7 +929,8 @@ class Director:
         obs.update({
             "time": self.wall().strftime("%H:%M"),
             "temper": round(float(sim.temper.value), 2),
-            "territory": (sim.territory or {}).get("side"),
+            "territory": (sim.territory_text() if hasattr(sim, "territory_text")
+                          else (sim.territory or {}).get("side")),
             "plan_left": None if self.planner.idle else self.planner.label(),
             "user_idle_s": int(self.idle_fn()),
         })
@@ -1121,8 +1157,9 @@ class Director:
             items = needs(action)
             if not items:
                 break
-            said = action.get("say")
-            if reason in DIRECT_REASONS and isinstance(said, str) and said.strip():
+            first = speech_parts(action.get("say"))
+            said = first[0][0] if first else None
+            if reason in DIRECT_REASONS and said:
                 self._interim.put(said)              # 先开口（"等等，我看看"），查完再说结论
             results, image = tools.run(items)
             last = round_no == MAX_ROUNDS or spent >= TOKEN_CAP
@@ -1274,19 +1311,27 @@ class Director:
             action = {k: action.get(k) for k in ("say", "mood", "thought")}
             if action.get("say"):
                 self.planner.load([{"do": "go", "to": "cursor"}], sim)
-        said = action.get("say")
+        parts = speech_parts(action.get("say"))      # 一句，或者模型自己分好的几段（各带停留秒数）
         if reason == "task_done" and self._task_notice is not None:
-            if not (isinstance(said, str) and said.strip()):
-                said = self._task_notice[0]          # 任务结束这一轮必须有一句，模型不说就用保底的
+            if not parts:
+                parts = [(self._task_notice[0], None)]   # 任务结束这一轮必须有一句，模型不说就用保底的
             self._task_notice = None
+        said = parts[0][0] if parts else None
         why = WHY_LABELS.get(reason, reason)
         thought_now = action.get("thought") if isinstance(action.get("thought"), str) else None
         direct = reason in DIRECT_REASONS or (
             reason == "habit" and (self._habit_inflight or {}).get("priority") == "high")
+        if parts:
+            self._speech_queue.clear()                   # 新的回复来了，上一轮没说完的就不说了
         spoke = self._say(sim, said, direct=direct, why=why, thought=thought_now,
-                          sources=clean_sources(action.get("sources")))
+                          sources=clean_sources(action.get("sources")),
+                          hold=parts[0][1] if parts else None)
+        if spoke and len(parts) > 1:
+            # 第一段过了闸门，后面几段排队接着说（同一次开口，不再过闸门）
+            self._speech_queue.extend((text, hold, why) for text, hold in parts[1:])
         if reason == "habit":
-            self._habit_finished(True, said=said if spoke and isinstance(said, str) else "（没说出口）",
+            joined = " ".join(text for text, _ in parts)
+            self._habit_finished(True, said=joined if spoke and joined else "（没说出口）",
                                  tokens=getattr(self, "_habit_tokens", 0))
         mood = action.get("mood")
         if isinstance(mood, str) and mood.strip():

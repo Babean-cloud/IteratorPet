@@ -205,6 +205,8 @@ class SimulationState:
         self.directive_roam = False
         # 地盘：{"side": left/right/top/bottom, "lo": 0..1, "hi": 0..1}；None = 满屏漫游
         self.territory: dict | None = None
+        self.territory_version = 0               # 每改一次 +1；窗口层据此存盘
+        self._drop_pending = False                # 刚松手：甩完以后把落点设成定点
         self.scale = 1.5
         self._drag_prev_point: tuple[float, float] | None = None
         # 松手后的"甩"：自己积分一小段，不依赖 wander 的贝塞尔（那条路会把目标夹回臂展内）
@@ -386,6 +388,8 @@ class SimulationState:
                 # 甩出去也算"被他记一笔"：按屏幕 px/s 加一点心情惩罚
                 self.temper.drain_fling(speed * self.scale * C.GAME_HZ)
         self._drag_samples.clear()
+        # 拖到哪就待在哪（"拖开，别挡视野"）：甩完停下后，把落点设成定点
+        self._drop_pending = True
         self.wander.current = chunk0
         self.wander.next = chunk0
         self.wander.progress = 1.0
@@ -498,9 +502,10 @@ class SimulationState:
         return (self.cursor[0] + direction[0] * C.TALK_DISTANCE,
                 self.cursor[1] + direction[1] * C.TALK_DISTANCE)
 
-    def say(self, text: str | None) -> bool:
-        """外部台词直接进气泡（打字机 / 停留 / 收起照旧）。"""
-        return self.dialogue.start(text)
+    def say(self, text: str | None, hold_s: float | None = None) -> bool:
+        """外部台词直接进气泡（打字机 / 停留 / 收起照旧）。``hold_s``：打完字后停几秒（模型给的）。"""
+        hold = None if hold_s is None else int(max(1.0, min(30.0, float(hold_s))) * C.GAME_HZ)
+        return self.dialogue.start(text, hold)
 
     # -- territory: "去左边待着" ---------------------------------------------
     # 一条贴着某条边的矩形带。人偶只在带里挑目的地；人偶进了带子以后，滑车锁在
@@ -508,16 +513,44 @@ class SimulationState:
     # 跟随——先锁滑车会把机械臂拉断（臂展 541 px，横穿屏幕要 1000+ px）。
     SIDES = ("top", "right", "bottom", "left")   # 下标 = 轨道 quadrant
 
-    def set_territory(self, side: str | None, lo: float = 0.1, hi: float = 0.9) -> None:
+    # 角落 = 一个定点（屏幕比例）。"去左上"不该是"上边或左边随便一处"（用户 2026-11-16 实测）
+    CORNERS = {"top-left": (0.1, 0.12), "top-right": (0.9, 0.12),
+               "bottom-left": (0.1, 0.88), "bottom-right": (0.9, 0.88)}
+    SPOT_HALF = 0.09                              # 定点附近活动范围：半宽 / 半高（占内框的比例）
+
+    def set_territory(self, side: str | None, lo: float = 0.1, hi: float = 0.9,
+                      spot: tuple[float, float] | None = None) -> None:
+        """``side``：贴某条边的带子；也认配置字符串 ``"spot:0.12,0.08"`` 和角落名 ``"top-left"``。
+        ``spot``（屏幕比例 0..1）：在这个点附近待着，滑车停在离它最近的那条边上。"""
+        if isinstance(side, str) and side.startswith("spot:"):
+            try:
+                xs, ys = side[5:].split(",")
+                spot, side = (float(xs), float(ys)), None
+            except ValueError:
+                spot, side = None, None
+        elif side in self.CORNERS:
+            spot, side = self.CORNERS[side], None
+        if spot is not None:
+            sx, sy = (min(0.97, max(0.03, float(spot[0]))), min(0.97, max(0.03, float(spot[1]))))
+            # 离哪条边最近，滑车就停在哪条边上，正对着这个点
+            dist = {"top": sy, "bottom": 1.0 - sy, "left": sx, "right": 1.0 - sx}
+            side = min(dist, key=dist.get)
+            along = sx if side in ("top", "bottom") else sy
+            lo, hi = along - 0.12, along + 0.12
+            spot = (sx, sy)
         if side not in self.SIDES:
             self.territory = None
             self.wander.region = None
+            self.territory_version += 1
             return
         lo, hi = sorted((min(1.0, max(0.0, float(lo))), min(1.0, max(0.0, float(hi)))))
         if hi - lo < 0.15:
             mid = (lo + hi) * 0.5
             lo, hi = max(0.0, mid - 0.075), min(1.0, mid + 0.075)
         self.territory = {"side": side, "lo": lo, "hi": hi}
+        if spot is not None:
+            self.territory["spot"] = spot
+        self.territory_version += 1
         self.wander.region = self._territory_rect()
         if not self.dragging:
             self.clear_directive()
@@ -531,6 +564,23 @@ class SimulationState:
         x, y, w, h = self._inset()
         reach = C.ARM_LENGTHS_TOTAL * C.DESTINATION_REACH_RATIO
         side, lo, hi = t["side"], t["lo"], t["hi"]
+        if "spot" in t:
+            # 定点：一个小矩形，但不能离滑车那条边太远（臂展够不着）
+            sx, sy = t["spot"]
+            hw, hh = self.SPOT_HALF * w, self.SPOT_HALF * h
+            cx, cy = x + sx * w, y + sy * h
+            depth = max(80.0, 0.8 * reach)
+            if side == "left":
+                cx = min(cx, x + depth - hw)
+            elif side == "right":
+                cx = max(cx, x + w - depth + hw)
+            elif side == "top":
+                cy = min(cy, y + depth - hh)
+            else:
+                cy = max(cy, y + h - depth + hh)
+            x0 = min(max(cx - hw, x), x + w - 2 * hw)
+            y0 = min(max(cy - hh, y), y + h - 2 * hh)
+            return (x0, y0, 2 * hw, 2 * hh)
         if side in ("left", "right"):
             depth = max(80.0, min(0.4 * w, 0.8 * reach))
             x0 = x if side == "left" else x + w - depth
@@ -538,6 +588,28 @@ class SimulationState:
         depth = max(80.0, min(0.45 * h, 0.8 * reach))
         y0 = y if side == "top" else y + h - depth
         return (x + lo * w, y0, (hi - lo) * w, depth)
+
+    def territory_config(self) -> str:
+        """存进 config.territory 的写法：空 = 自由；``left`` 等 = 贴边；``spot:x,y`` = 定点。"""
+        t = self.territory
+        if t is None:
+            return ""
+        if "spot" in t:
+            return f"spot:{t['spot'][0]:.3f},{t['spot'][1]:.3f}"
+        return t["side"]
+
+    def territory_text(self) -> str | None:
+        """给模型看的一句：在哪待着。"""
+        t = self.territory
+        if t is None:
+            return None
+        if "spot" in t:
+            sx, sy = t["spot"]
+            for name, (cx, cy) in self.CORNERS.items():
+                if abs(sx - cx) < 0.08 and abs(sy - cy) < 0.08:
+                    return f"{name} 角落附近"
+            return f"定点 x={sx:.2f}, y={sy:.2f} 附近"
+        return f"{t['side']} 边"
 
     def _in_territory(self, point: tuple[float, float], slack: float = 40.0) -> bool:
         rect = self._territory_rect()
@@ -780,6 +852,12 @@ class SimulationState:
             self.creature.head_vel = (0.0, 0.0)
             self.creature.hand_vel = [(0.0, 0.0), (0.0, 0.0)]
             self.creature.foot_vel = [(0.0, 0.0), (0.0, 0.0)]
+        if self._drop_pending and self.fling_ticks <= 0 and not self.dragging:
+            # 甩完停下了：落点就是新的定点（存盘由窗口层看 territory_version 做）
+            self._drop_pending = False
+            x, y, w, h = self._inset()
+            c0 = self.creature.chunk0
+            self.set_territory(None, spot=((c0[0] - x) / max(1.0, w), (c0[1] - y) / max(1.0, h)))
             self._drag_base_and_ornaments()
             self._prev = self._cur
             self._cur = self._compose()

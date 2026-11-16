@@ -692,8 +692,10 @@ DIALOGUE_BG = (20, 16, 20)           # 深色半透明
 DIALOGUE_BG_ALPHA = 0.82
 DIALOGUE_TEXT = (242, 238, 242)
 DIALOGUE_FADE_TICKS = 6              # sizeFac 每帧逼近 1/6 -> 6 帧弹出（照 HUD.DialogBox.Update）
-DIALOGUE_HOLD_BASE = 60              # 说完停多久（tick）
-DIALOGUE_HOLD_PER_CHAR = 2.0
+# 说完停多久（tick）：按读的速度算，约每秒 5 个字（用户 2026-11-16：长句一闪就没了，读不完）。
+# 只是默认值，模型可以每段自己给秒数（say 的 {"text", "s"}）
+DIALOGUE_HOLD_BASE = 48
+DIALOGUE_HOLD_PER_CHAR = 6.0
 DIALOGUE_TYPE_TICKS_PER_CHAR = 2     # 逐字：每 2 tick 出一个字（20 字/秒）
 DIALOGUE_DRAG_COOLDOWN = 320         # 8 s（用户拍板）
 DIALOGUE_RELOAD_TICKS = 80           # 热重载：每 2 s 查一次 mtime

@@ -47,8 +47,9 @@ class DialogueState:
         return self.visible_chars() >= self.total
 
     # -- 状态迁移 -----------------------------------------------------------
-    def start(self, text: str | None) -> bool:
-        """开始说一句。空串/None 直接返回 False（= 这次不说话）。"""
+    def start(self, text: str | None, hold_ticks: int | None = None) -> bool:
+        """开始说一句。空串/None 直接返回 False（= 这次不说话）。
+        ``hold_ticks``：打完字后停留多久；不给就按字数算（读得完的时长）。"""
         if not text:
             return False
         self.text = str(text)                       # 文本副本（审计 A5）
@@ -56,7 +57,8 @@ class DialogueState:
         self.ticks = 0
         self.size_fac = 0.0
         self.closing = False
-        self.hold = int(C.DIALOGUE_HOLD_BASE + C.DIALOGUE_HOLD_PER_CHAR * self.total)
+        self.hold = (int(hold_ticks) if hold_ticks is not None
+                     else int(C.DIALOGUE_HOLD_BASE + C.DIALOGUE_HOLD_PER_CHAR * self.total))
         return True
 
     def cancel(self) -> None:

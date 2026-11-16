@@ -318,6 +318,13 @@ class PetWindow(PetCanvas):
         now = time.perf_counter()
         elapsed = now - self._last
         self._last = now
+        # 地盘 / 定点变了（拖到哪待哪、模型 park）：存进配置，重启后还在那
+        version = getattr(self.simulation, "territory_version", None)
+        if version is not None and version != getattr(self, "_territory_seen", None):
+            self._territory_seen = version
+            config_value = self.simulation.territory_config()
+            if config_value != (getattr(self.config, "territory", "") or ""):
+                self._remember_territory(config_value)
         if self._idle_mode() == "away":
             # 用户离开了（键鼠 10 分钟没动、没有投影、没在拖）：没人看，仿真放慢到 1/4 速（慢动作），
             # 帧率降到 AWAY_FPS。导演用的是自己的时钟，提醒 / 心事照常按真实时间走
@@ -1509,7 +1516,7 @@ class PetWindow(PetCanvas):
         save(self.config)
 
     def set_territory(self, side: str | None) -> None:
-        """「待在」菜单：left / right / top / bottom / None（满屏自由）。"""
+        """「待在」菜单：left / right / top / bottom / 四个角落 / None（满屏自由）。"""
         if self.director is not None:
             self.director.planner.clear(self.simulation)
         self.simulation.set_territory(side)
@@ -1517,7 +1524,18 @@ class PetWindow(PetCanvas):
 
     @property
     def territory(self) -> str:
-        return getattr(self.config, "territory", "") or ""
+        """当前地盘（菜单打勾用）：边名 / 角落名 / "spot"（拖到的任意位置） / ""。"""
+        saved = getattr(self.config, "territory", "") or ""
+        if saved.startswith("spot:"):
+            try:
+                sx, sy = (float(v) for v in saved[5:].split(","))
+            except ValueError:
+                return "spot"
+            for name, (cx, cy) in self.simulation.CORNERS.items():
+                if abs(sx - cx) < 0.01 and abs(sy - cy) < 0.01:
+                    return name
+            return "spot"
+        return saved
 
     def set_perception(self, level: str) -> None:
         if level not in ("off", "title", "ocr"):

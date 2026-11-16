@@ -83,7 +83,9 @@ def make_icon(size: int = ICON_SIZE) -> QIcon:
 
 
 TERRITORY_LABELS = (("", "自由活动"), ("left", "左边"), ("right", "右边"),
-                    ("top", "上边"), ("bottom", "下边"))
+                    ("top", "上边"), ("bottom", "下边"),
+                    ("top-left", "左上角"), ("top-right", "右上角"),
+                    ("bottom-left", "左下角"), ("bottom-right", "右下角"))
 PERCEPTION_LABELS = (("off", "关"), ("title", "只看窗口标题"), ("ocr", "标题 + 本地文字识别"))
 
 
