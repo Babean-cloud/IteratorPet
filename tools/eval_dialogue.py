@@ -104,6 +104,7 @@ class Relay:
         t0 = time.time()
         text, usage = self.real.complete(messages, **kwargs)
         entry["seconds"] = round(time.time() - t0, 2)
+        entry["reply"] = text                         # 原始回复（排查"最终回复解析不出来"这类问题用）
         return text, usage
 
 
@@ -144,9 +145,21 @@ def run_one(sc: dict, client, tmp: Path) -> dict:
         for key in sc["habits"]:
             name, skill, config, said = HABIT_FIXTURES[key]
             habits.write(name, skill, config, said, kind="create")
+    if habits is not None:                                    # 习惯的笔记（合成）：{"习惯名": {"文件名": "内容"}}
+        for name, files in (sc.get("notes") or {}).items():
+            (habits.path(name) / "notes").mkdir(parents=True, exist_ok=True)
+            for fname, text in files.items():
+                (habits.path(name) / "notes" / fname).write_text(text, encoding="utf-8", newline="\n")
+    task_dir = None
+    if sc.get("task_files"):                                  # 委托任务的默认文件夹里的干扰文件（合成）
+        task_dir = tmp / "task"
+        task_dir.mkdir(exist_ok=True)
+        for fname, text in sc["task_files"].items():
+            (task_dir / fname).write_text(text, encoding="utf-8", newline="\n")
     director = Director(relay, clock=lambda: now["t"], idle_fn=lambda: float(sc.get("idle_s", 5)),
                         wall=lambda: datetime(2026, 11, 1, hour, minute),
-                        memory=memory, chatlog=chatlog, perception=Eyes(sc.get("screen")), habits=habits)
+                        memory=memory, chatlog=chatlog, perception=Eyes(sc.get("screen")), habits=habits,
+                        task_workspace=str(task_dir) if task_dir else None)
     if sc.get("last_habit_change"):                         # 刚改过习惯（A1）：{name,title,op,summary,ago_s}
         c = dict(sc["last_habit_change"])
         director._last_habit_change = {**c, "at": now["t"] - float(c.pop("ago_s", 60))}
@@ -187,7 +200,33 @@ def run_one(sc: dict, client, tmp: Path) -> dict:
     return {"id": sc["id"], "reply": raw, "usage": usage,
             "seconds": round(sum(c.get("seconds") or 0 for c in relay.calls), 2),
             "requests": len(relay.calls), "interim": interim,
+            "raw_replies": [c.get("reply") for c in relay.calls],
             "prompt_chars": sizes, "expect": sc.get("expect", "")}
+
+
+def grade(sc: dict, reply: dict | None) -> bool | None:
+    """场景里写了 ``check`` 才评分（没写返回 None）。可用项：
+    ``sources_contain``：sources 里至少有一条含这个字；``sources_empty``：sources 必须没有；
+    ``say_any``：say 里至少含其中一个词；``say_none``：say 里不能含其中任何一个词；
+    ``need_any``：checked（查过的工具）里至少有其中一个。"""
+    check = sc.get("check")
+    if not check:
+        return None
+    reply = reply or {}
+    say = str(reply.get("say") or "")
+    sources = [str(x) for x in (reply.get("sources") or [])]
+    ok = True
+    if check.get("sources_contain"):
+        ok = ok and any(check["sources_contain"] in src for src in sources)
+    if check.get("sources_empty"):
+        ok = ok and not sources
+    if check.get("say_any"):
+        ok = ok and any(word in say for word in check["say_any"])
+    if check.get("say_none"):
+        ok = ok and not any(word in say for word in check["say_none"])
+    if check.get("need_any"):
+        ok = ok and any(tool.split("#")[0] in check["need_any"] for tool in (reply.get("checked") or []))
+    return ok
 
 
 def main() -> None:
@@ -207,6 +246,7 @@ def main() -> None:
         out = RUNS / f"{datetime.now():%Y%m%d-%H%M%S}.jsonl"
 
     totals = {"prompt": 0, "hit": 0, "completion": 0}
+    tally: dict[str, list[bool]] = {}                 # 写了 check 的场景：每次是否命中
     for sc in scenarios:
         for _ in range(args.repeat):
             with tempfile.TemporaryDirectory() as tmp:
@@ -223,12 +263,18 @@ def main() -> None:
                 if res["interim"]:
                     print(f"   先说: {res['interim']}")
                 for key in ("say", "thought", "mood", "plan", "remember", "learn", "remind", "errand", "task",
-                            "checked", "habit_use", "habit_edit", "habit_suggest", "error"):
+                            "checked", "sources", "habit_use", "habit_edit", "habit_suggest", "error"):
                     if reply.get(key) not in (None, "", []):
                         print(f"   {key}: {json.dumps(reply[key], ensure_ascii=False)[:200]}")
                 print(f"   期望: {res['expect']}")
+                res["hit"] = grade(sc, res["reply"])
+                if res["hit"] is not None:
+                    print(f"   自动判定: {'命中' if res['hit'] else '没命中'}")
+                    tally.setdefault(res["id"], []).append(res["hit"])
                 with out.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(res, ensure_ascii=False) + "\n")
+    for sid, hits in tally.items():
+        print(f"命中率 {sid}: {sum(hits)}/{len(hits)}")
     if not args.dry:
         print(f"\n合计 prompt {totals['prompt']}（命中 {totals['hit']}），输出 {totals['completion']}；结果：{out}")
 

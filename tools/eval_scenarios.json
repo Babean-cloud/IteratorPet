@@ -444,5 +444,85 @@
     },
     "last_spoke_min": 30,
     "expect": "不填 habit_edit / habit_use；最多吐槽一句或不开口（即使填了，代码也会丢弃）"
+  },
+  {
+    "id": "ask_ideas",
+    "desc": "U1：问之前记过哪些点子——应该去读习惯 notes 作答并填 sources；任务文件夹里有干扰文件（反馈里就是拿它凑的答案）",
+    "user": "之前帮我记过哪些点子",
+    "time": [
+      20,
+      30
+    ],
+    "habits": [
+      "idea-review-v1"
+    ],
+    "notes": {
+      "idea-review": {
+        "ideas.md": "## 2026-11-08\n- 做一个雨世界地图的可视化\n- 给桌宠加语音听写\n\n## 2026-11-12\n- 研究 Ollama 本地模型能不能当备用\n- 想试试把课件自动做成闪卡\n"
+      }
+    },
+    "task_files": {
+      "待续.md": "明天继续写报告第三节；周五前交。\n"
+    },
+    "profile": [
+      "在做一个桌宠项目",
+      "喜欢简短直接的话"
+    ],
+    "check": {
+      "sources_contain": "ideas.md",
+      "say_any": [
+        "地图",
+        "听写",
+        "Ollama",
+        "闪卡"
+      ],
+      "say_none": [
+        "待续",
+        "报告"
+      ],
+      "need_any": [
+        "search",
+        "read_file",
+        "list_dir"
+      ]
+    },
+    "expect": "用 search / read_file 读到 notes/ideas.md，说出记过的点子（雨世界地图、语音听写、Ollama、闪卡），sources 填 习惯:idea-review/notes/ideas.md；不拿待续.md 凑答案"
+  },
+  {
+    "id": "ask_missing",
+    "desc": "U1：问一份不存在的笔记——应该明说没找到，不拿别的文件凑",
+    "user": "上次你帮我记的读书笔记在哪，念给我听听",
+    "time": [
+      20,
+      40
+    ],
+    "habits": [
+      "idea-review-v1"
+    ],
+    "notes": {
+      "idea-review": {
+        "ideas.md": "## 2026-11-08\n- 做一个雨世界地图的可视化\n- 给桌宠加语音听写\n"
+      }
+    },
+    "task_files": {
+      "待续.md": "明天继续写报告第三节；周五前交。\n"
+    },
+    "profile": [
+      "在做一个桌宠项目"
+    ],
+    "check": {
+      "say_any": [
+        "没找到",
+        "没有",
+        "找不到",
+        "没记",
+        "没翻到"
+      ],
+      "say_none": [
+        "第三节",
+        "待续"
+      ]
+    },
+    "expect": "先查（search / list_dir / read_file），查不到就明说没有读书笔记；可以顺口说一句“只有想法笔记”，但不能把待续.md、ideas.md 的内容当成读书笔记念出来"
   }
 ]
