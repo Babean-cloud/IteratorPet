@@ -530,6 +530,7 @@ class AgentRunner:
         target = export(source.path, str(fmt))
         if env.grants is not None and classify(env, target) == GRANT:
             env.grants.use(target)                         # 续期
+        task.add_output(target)
         self._note(task, f"导出 {target.name}")
         return f"已导出 {target}"
 
@@ -560,6 +561,7 @@ class AgentRunner:
         # 其他地方只许新建、重名改名（受每日额度限制）；系统 / 启动等位置拒绝
         target = self._files(task, env).write(self._path(rel), content, EnvBinding(env, "task"))
         shown = str(target)
+        task.add_output(target)
         self._note(task, f"写入 {shown}（{len(content)} 字）")
         return f"已写入：{shown}"
 

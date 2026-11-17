@@ -1093,7 +1093,7 @@ class PetWindow(PetCanvas):
         minutes = max(1, int((time.time() - task.started) / 60))
         log = self._task_chatlog(task)
         if task.state == "done":
-            log.add("task", task.result)
+            log.add("task", task.result + (("\n\n" + task.outputs_text()) if task.outputs else ""))
         else:
             labels = {"cancelled": "已停止", "timeout": "超时", "failed": "失败"}
             log.add("task", f"{labels.get(task.state, task.state)}（{minutes} 分钟）："
@@ -1101,7 +1101,7 @@ class PetWindow(PetCanvas):
         if task.state == "cancelled" or log is not self.chatlog:
             return
         if self.director is not None:
-            self.director.task_finished(task.result or task.error, task.state == "done")
+            self.director.task_finished(task.result or task.error, task.state == "done", task.outputs)
         else:
             self.simulation.say("演算完成。" if task.state == "done" else "……演算失败了。")
 

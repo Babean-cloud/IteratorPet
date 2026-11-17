@@ -478,10 +478,12 @@ class Director:
                     errand["status"] = "woken"
                     self._errand_queue.append((errand["id"], note[:80]))
 
-    def task_finished(self, text: str, ok: bool) -> None:
-        """委托任务（dsh）结束：让它用自己的口吻说一句。结果全文在对话窗口里，这里只给摘要。"""
-        self._extra_obs["task_result"] = ("完成：" if ok else "失败：") + text[:600]
-        self.log(f"你替用户做的演算{'完成' if ok else '失败'}了")
+    def task_finished(self, text: str, ok: bool, outputs=()) -> None:
+        """委托任务（dsh）结束：让它用自己的口吻说一句。结果全文在对话窗口里，这里只给摘要 + 产物的绝对路径。"""
+        paths = [str(p) for p in outputs]
+        self._extra_obs["task_result"] = (("完成：" if ok else "失败：") + text[:600]
+                                          + (("\n产物：" + "；".join(paths)) if paths else ""))
+        self.log(f"你替用户做的演算{'完成' if ok else '失败'}了" + (f"，产物：{'；'.join(paths)}" if paths else ""))
         self._habit_events.add("task_done")
         # 保底：模型那一轮没说话（精力低 / 觉得没必要），或者一直没轮到，也要让用户知道结束了
         self._task_notice = ("演算完成了。结果在对话窗口里。" if ok else "……演算没做成。原因在对话窗口里。", self.clock())

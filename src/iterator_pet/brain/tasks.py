@@ -31,6 +31,7 @@ from pathlib import Path
 
 MODES = {"read-only": "只读", "workspace-write": "可写任务文件夹"}
 DEFAULT_TIMEOUT = 15 * 60.0
+OUTPUTS_MAX = 20                   # 一个任务最多记多少个产物路径
 _COMMON_DSH = (
     r"D:\DevelopTool\Deepseek Harness\resources\runtime\cli\bin\dsh.cmd",
     r"%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd",
@@ -123,6 +124,16 @@ class Task:
     approval_why: str = ""
     approved: set = field(default_factory=set)   # 这次任务里你批准过的命令：同一条不再问
     web: bool = False                 # 确认卡上勾了「联网」：这个任务才有 web_search / web_fetch
+    outputs: list = field(default_factory=list)   # 写出 / 导出的文件的绝对路径（去重、保序、最多 OUTPUTS_MAX 个）
+
+    def add_output(self, path) -> None:
+        text = str(path)
+        if text not in self.outputs and len(self.outputs) < OUTPUTS_MAX:
+            self.outputs.append(text)
+
+    def outputs_text(self) -> str:
+        """给对话窗口 / 导演看的产物清单；没有就是空串。"""
+        return ("产物：\n" + "\n".join(self.outputs)) if self.outputs else ""
 
     @property
     def finished(self) -> bool:

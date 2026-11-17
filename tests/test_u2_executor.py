@@ -239,3 +239,30 @@ def test_confirm_card_says_choosing_the_folder_authorizes_it():
 
     assert any("选定即授权" in one.text() for one in card.write.findChildren(QLabel))
     card.close()
+
+
+# -- F4：任务产物记下绝对路径 ----------------------------------------------------------------
+def test_written_files_are_recorded_as_outputs(rig):
+    call(rig, "write_file", path="a.md", content="一")
+    call(rig, "write_file", path="sub/b.md", content="二")
+    call(rig, "write_file", path="a.md", content="一改")          # 重复写同一个：不重复记
+    assert rig.task.outputs == [str(rig.task_dir / "a.md"), str(rig.task_dir / "sub" / "b.md")]
+    assert rig.task.outputs_text().startswith("产物：\n") and str(rig.task_dir / "a.md") in rig.task.outputs_text()
+    call(rig, "write_file", path="../escape.md", content="x")      # 被拒的不记
+    assert len(rig.task.outputs) == 2
+
+
+def test_outputs_are_capped_and_reach_the_director(rig):
+    from iterator_pet.brain.director import Director
+    from iterator_pet.brain.tasks import OUTPUTS_MAX
+
+    for i in range(OUTPUTS_MAX + 5):
+        rig.task.add_output(rig.task_dir / f"f{i}.md")
+    assert len(rig.task.outputs) == OUTPUTS_MAX
+    director = Director(client=object(), clock=lambda: 100.0, idle_fn=lambda: 0.0)
+    director.task_finished("写好了两份", True, rig.task.outputs[:2])
+    obs = director._extra_obs["task_result"]
+    assert obs.startswith("完成：写好了两份") and str(rig.task_dir / "f0.md") in obs and "产物" in obs
+    assert any("产物" in line for line in director.context.activity)
+    director.task_finished("只是查了资料", True)
+    assert "产物" not in director._extra_obs["task_result"]
