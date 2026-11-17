@@ -125,3 +125,46 @@ def test_habit_tool_shows_notes(tmp_path):
     out = tools.run([{"tool": "habit", "name": "idea-review"}])[0]["habit"]
     assert "notes/ideas.md" in out and "notes/long.md" in out and "字节" in out and "很长的一行" in out
     assert len(out[out.index("【notes"):]) <= 1600, "notes 部分截断到约 1500 字"
+
+
+# ---- F1：记一笔的文件名占位符 ----
+
+def _hab(store, body_line, now):
+    """用一行 notes 说明造个习惯，指定"现在"。"""
+    store.now = lambda: now
+    store.write("idea-review", SKILL.replace("notes/ideas.md", body_line), HABIT, "", kind="update")
+    return store.get("idea-review")
+
+
+def test_note_file_prefers_placeholder_over_hardcoded_example(tmp_path):
+    store, *_ = make(tmp_path)
+    wed = datetime(2026, 11, 18, 10, 0)
+    both = "notes/feedback-YYYY-MM-DD_YYYY-MM-DD.md（例如 notes/feedback-2026-11-16_2026-11-22.md）"
+    assert store.note_file(_hab(store, both, wed)) == "feedback-2026-11-16_2026-11-22.md"
+    # 反过来的顺序：写死的例子在前，占位符在后，仍选占位符
+    rev = "例如 notes/feedback-2020-01-06_2020-01-12.md，通式 notes/feedback-YYYY-MM-DD_YYYY-MM-DD.md"
+    assert store.note_file(_hab(store, rev, wed)) == "feedback-2026-11-16_2026-11-22.md"
+
+
+def test_note_file_changes_at_week_boundary(tmp_path):
+    store, *_ = make(tmp_path)
+    line = "notes/w-YYYY-MM-DD_YYYY-MM-DD.md"
+    assert store.note_file(_hab(store, line, datetime(2026, 11, 22, 23, 59))) == "w-2026-11-16_2026-11-22.md"
+    assert store.note_file(_hab(store, line, datetime(2026, 11, 23, 0, 1))) == "w-2026-11-23_2026-11-29.md"
+
+
+def test_note_file_single_day_month_and_fallbacks(tmp_path):
+    store, *_ = make(tmp_path)
+    now = datetime(2026, 11, 18, 9, 0)
+    assert store.note_file(_hab(store, "notes/day-YYYY-MM-DD.md", now)) == "day-2026-11-18.md"
+    assert store.note_file(_hab(store, "notes/m-yyyy-mm.md", now)) == "m-2026-11.md"
+    assert store.note_file(_hab(store, "notes/fixed.md 和 notes/other.md", now)) == "fixed.md"
+    assert store.note_file(_hab(store, "没写文件名", now)) == "inbox.md"
+
+
+def test_expanded_placeholder_name_is_written(tmp_path):
+    store, _, director, sim = make(tmp_path)
+    _hab(store, "notes/feedback-YYYY-MM-DD_YYYY-MM-DD.md", datetime(2026, 11, 2, 21, 14))
+    director.apply(sim, USE, "chat", user_text="x")
+    notes = tmp_path / "ws" / "habits" / "idea-review" / "notes"
+    assert [f.name for f in notes.iterdir()] == ["feedback-2026-11-02_2026-11-08.md"]

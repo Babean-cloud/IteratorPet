@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")        # 小写字母、数字、连字符；不以连字符开头结尾；没有 --
@@ -720,9 +720,23 @@ class HabitStore:
         return "\n".join(out)[-limit:]
 
     def note_file(self, habit: Habit) -> str:
-        """记一笔写哪个文件：正文里第一个 notes/xxx.md；没有就是 inbox.md。"""
-        match = re.search(r"notes/([A-Za-z0-9_\-]+\.md)", habit.body)
-        return match.group(1) if match else "inbox.md"
+        """记一笔写哪个文件。正文里 notes/xxx.md 的候选：带日期占位符的优先（按"现在"展开：
+        两个 YYYY-MM-DD = 本周一、本周日；一个 = 今天；YYYY-MM = 本月）；没有占位符才取第一个写死的；都没有 = inbox.md。
+        正文里写死日期的例子（feedback-2026-11-16_….md）在有占位符候选时不选。"""
+        names = re.findall(r"notes/([A-Za-z0-9_\-]+\.md)", habit.body)
+        holders = [n for n in names if re.search(r"YYYY-MM(?:-DD)?", n, re.I)]
+        if not holders:
+            return names[0] if names else "inbox.md"
+        return self.expand_note_name(holders[0])
+
+    def expand_note_name(self, name: str) -> str:
+        """把文件名里的日期占位符展开成现在的日期（展示和写入共用）。"""
+        now = self.now()
+        monday = now - timedelta(days=now.weekday())
+        sunday = monday + timedelta(days=6)
+        dates = iter([now] if len(re.findall(r"YYYY-MM-DD", name, re.I)) == 1 else [monday, sunday])
+        out = re.sub(r"YYYY-MM-DD", lambda _m: next(dates, now).strftime("%Y-%m-%d"), name, flags=re.I)
+        return re.sub(r"YYYY-MM", now.strftime("%Y-%m"), out, flags=re.I)
 
     def append_note(self, name: str, filename: str, text: str) -> str:
         """给 notes/<filename> 追加一条（按日期分节）。文件名只许是 notes 里的普通 .md。返回相对路径。"""
