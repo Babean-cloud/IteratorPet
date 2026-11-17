@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .basis import basis_line
 from .chat_window import soft_wrap
 
 from ..brain.director import REFLECT_FULL
@@ -378,7 +379,7 @@ class AIPanel(FramedWindow):
             said = st.get("last_said")
             rows.show_text("said", None if not said else
                            f"{said['time']}「{said['text']}」\n因为：{said['why']}"
-                           + (f"\n依据：{'；'.join(said['sources'])}" if said.get("sources") else "")
+                           + (f"\n{basis_line(said)}" if said.get("sources") else "")
                            + (f"\n当时在想：{said['thought']}" if said.get("thought") else "")
                            + (f"\n当时在看：{said['window']}" if said.get("window") else ""))
             rows.show_text("error", st["last_error"][:160] if st["last_error"] else

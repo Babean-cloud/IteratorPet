@@ -54,6 +54,10 @@ class ChatTools:
 
             self.files = ReadTools(env, "chat", FILE_CHARS)
 
+    def reads(self) -> list[str]:
+        """这次被叫醒时工具真正列过 / 读过 / 搜到的绝对路径（核对回复里的 sources 用）。"""
+        return list(self.files.touched) if self.files is not None else []
+
     @property
     def can_look(self) -> bool:
         return self.look is not None and not self.looked

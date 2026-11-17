@@ -109,6 +109,33 @@ def clean_sources(raw) -> list[str]:
     return out[:5]
 
 
+class ReadAction(dict):
+    """解析出来的回复，多带一个 ``reads``：这次工具真正读过的文件（不进 JSON，不进上下文）。"""
+
+    reads: list = ()
+
+
+def verify_sources(sources: list[str], reads, env=None) -> list[str]:
+    """``sources`` 里哪些**没有**被工具真正读过 / 列过 / 搜到：返回这些条目（原样）。
+    每条先用 ``paths.resolve`` 解析成绝对路径（失败就原样比）。只做标记，不拦回复。"""
+    import os
+
+    seen = {os.path.normcase(os.path.realpath(path)) for path in (reads or ())}
+    missing = []
+    for item in sources:
+        text = item
+        if env is not None:
+            try:
+                from .tools.paths import resolve
+
+                text = str(resolve(env, item).path)
+            except Exception:                       # noqa: BLE001 —— 解析不了就按原样比，不能因此炸
+                text = item
+        if os.path.normcase(os.path.realpath(text)) not in seen:
+            missing.append(item)
+    return missing
+
+
 def _text_only(message: dict) -> dict:
     """消息里如果有图块，只留文字（查工具的后几轮用普通模型，带着图会被拒）。"""
     content = message.get("content")
@@ -468,7 +495,8 @@ class Director:
 
     # -- 说话闸门 -----------------------------------------------------------
     def _say(self, sim, text, direct: bool, why: str | None = None, thought: str | None = None,
-             sources: list[str] | None = None, hold: float | None = None) -> bool:
+             sources: list[str] | None = None, hold: float | None = None,
+             unchecked: list[str] | None = None) -> bool:
         """``why`` / ``thought`` / ``sources``：说出口后记进 ``last_said``，给用户看"它为什么这么说"、依据哪些文件。"""
         if not isinstance(text, str) or not text.strip():
             return False
@@ -495,7 +523,8 @@ class Director:
             self.last_said = {"text": text, "why": why or "没记下原因", "time": self.wall().strftime("%H:%M"),
                               "thought": thought if thought is not None else self.thought,
                               "window": f"{window['app']}：{window['title']}" if window else None,
-                              "sources": list(sources or [])}
+                              "sources": list(sources or []),
+                              "unchecked": list(unchecked or [])}       # sources 里工具没真正读过的（只标记）
             if not direct:
                 self._last_auto_say = now
                 window = self.perception.describe() if self.perception is not None else None
@@ -1139,6 +1168,9 @@ class Director:
                 action, more = self._tool_rounds(reason, messages, text, action, tools,
                                                  spent=sum(_total_tokens(one) for one in usages))
                 usages += more
+            if isinstance(action, dict):
+                action = ReadAction(action)
+                action.reads = tools.reads() if tools is not None and hasattr(tools, "reads") else []
             self._results.put((reason, action, usages, None, brief, fold_upto, user_text))
         except Exception as exc:                       # noqa: BLE001 —— 任何失败都不许炸主线程
             self._results.put((reason, None, None, f"{type(exc).__name__}: {exc}", brief, None, user_text))
@@ -1323,9 +1355,13 @@ class Director:
             reason == "habit" and (self._habit_inflight or {}).get("priority") == "high")
         if parts:
             self._speech_queue.clear()                   # 新的回复来了，上一轮没说完的就不说了
-        spoke = self._say(sim, said, direct=direct, why=why, thought=thought_now,
-                          sources=clean_sources(action.get("sources")),
-                          hold=parts[0][1] if parts else None)
+        sources = clean_sources(action.get("sources"))
+        try:
+            unchecked = verify_sources(sources, getattr(action, "reads", ()), self._tool_env()) if sources else []
+        except Exception:                                # noqa: BLE001 —— 核对出错就全标未查证，别拦回复
+            unchecked = list(sources)
+        spoke = self._say(sim, said, direct=direct, why=why, thought=thought_now, sources=sources,
+                          hold=parts[0][1] if parts else None, unchecked=unchecked)
         if spoke and len(parts) > 1:
             # 第一段过了闸门，后面几段排队接着说（同一次开口，不再过闸门）
             self._speech_queue.extend((text, hold, why) for text, hold in parts[1:])

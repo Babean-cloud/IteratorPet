@@ -41,6 +41,7 @@ class ReadTools:
         self.env = env
         self.who = who
         self.max_chars = max_chars
+        self.touched: list[str] = []         # 这个对象真正列过 / 读过 / 搜到的绝对路径（依据核对用）
 
     # -- 公共 -------------------------------------------------------------------
     def _resolve(self, raw) -> tuple[Resolved | None, str]:
@@ -91,6 +92,7 @@ class ReadTools:
                 rows.append(entry.name + "/" if entry.is_dir() else f"{entry.name}  ({entry.stat().st_size} B)")
             except OSError:
                 rows.append(entry.name + "  (读不了)")
+        self.touched.append(str(folder))
         text = "\n".join(rows) or "（空文件夹）"
         if len(entries) > LIST_LIMIT:
             text += f"\n…另有 {len(entries) - LIST_LIMIT} 项没列出"
@@ -122,6 +124,7 @@ class ReadTools:
             start = max(0, int(offset or 0))
         except (TypeError, ValueError):
             start = 0
+        self.touched.append(str(target))
         body, note = self._clip(text, start, limit)
         return f"{DATA_NOTE}\n文件：{target}（{resolved.kind}）\n{body or '（这个文件是空的）'}" + (f"\n{note}" if note else "")
 
@@ -181,6 +184,8 @@ class ReadTools:
                         more = True
                         break
                     hits.append(f"{real}:{number}:{_snippet(line, words[0])}")
+                    if str(real) not in self.touched:
+                        self.touched.append(str(real))
             if more:
                 break
         if not hits:
