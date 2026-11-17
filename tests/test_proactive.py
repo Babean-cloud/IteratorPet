@@ -127,6 +127,7 @@ def test_found_level_decays_and_respects_privacy():
 
 def test_no_ocr_while_quiet():
     director = Director(FakeClient({}), clock=lambda: 1000.0, idle_fn=lambda: 0.0)
+    director.perception_wake = "auto"
     director.perception = calls = Eyes()
     calls.ocr_calls = 0
     calls.poll = lambda: (calls.window, False)

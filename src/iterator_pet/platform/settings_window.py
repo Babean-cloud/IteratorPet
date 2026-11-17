@@ -45,6 +45,8 @@ FIELDS = (
     Field("AI", "llm_price_out", "单价：输出", "float"),
     Field("读屏幕", "perception", "读屏幕", "choice",
           (("off", "关"), ("title", "只看窗口标题"), ("ocr", "本地文字识别"))),
+    Field("读屏幕", "perception_wake", "什么时候看屏幕", "choice",
+          (("on_call", "只在叫它时看（对话里说、或轻轻拖它一下）"), ("auto", "也自己看（切窗口、屏幕变化时会唤醒它，费 token）"))),
     Field("读屏幕", "screen_vision", "看图（图片会发出本机）", "choice",
           (("off", "关闭"), ("roi", "智能裁图"), ("full", "整窗截图"))),
     Field("读屏幕", "perception_blacklist", "不看的窗口", "list", hint="程序名或标题关键词，逗号分隔；空 = 内置默认表"),
@@ -71,7 +73,7 @@ FIELDS = (
 )
 
 # 保存后能立刻推给桌宠的；其余重启后生效
-LIVE = {"workspace_dir", "cheap_hours", "habit_default_budget.day_tokens", "grants_short_days", "grants_long_days", "grants_upgrade_window_days", "grants_outside_daily_bytes", "llm_talkativeness", "llm_daily_token_cap", "perception", "screen_vision", "task_workspace",
+LIVE = {"workspace_dir", "cheap_hours", "habit_default_budget.day_tokens", "grants_short_days", "grants_long_days", "grants_upgrade_window_days", "grants_outside_daily_bytes", "llm_talkativeness", "llm_daily_token_cap", "perception", "perception_wake", "screen_vision", "task_workspace",
         "llm_base_url", "llm_model", "llm_vision_model", "auto_approve_readonly", "auto_approve_all",
         "llm_price_hit", "llm_price_miss", "llm_price_out", "update_check", "auto_quiet",
         "overseer_scroll_speed", "search_provider", "search_api_key", "search_base_url",

@@ -74,6 +74,7 @@ class Config:
     llm_price_out: float = 3.0
     # 读屏幕：off / title（窗口标题 + 空闲）/ ocr（再加本地文字识别，截图不出本机）
     perception: str = "ocr"
+    perception_wake: str = "on_call"     # on_call = 只在叫它时看屏幕（对话 / 轻拖）；auto = 切窗口等也会唤醒
     # 黑名单：进程名或标题含这些词的窗口打码、不截图（空 = 用内置默认表）
     perception_blacklist: list = field(default_factory=list)
     # 明确要求看屏幕时可发图：off / roi（焦点或变化区）/ full（当前前台整窗）

@@ -35,6 +35,7 @@ from .prompt import EVENT_TEXT, system_prompt
 URGENT_GAP = 6.0           # 紧急事件 / 用户说话：两次请求至少隔几秒
 SAY_FLOOR = 60.0           # 自主开口的硬下限（秒）：话量再高、被回应得再多，两次自主开口也不会比这更近
 AUTO_GAP = 18.0            # 自主请求之间至少隔几秒
+LOW_REASON_GAP = 120.0     # window / screen 这类低分原因触发的自主请求，距上次请求至少隔几秒
 ERROR_BACKOFF = 30.0
 TASK_NOTICE_WAIT = 20.0    # 任务结束后模型多久没开口就本地说一句
 PERCEIVE_EVERY = 2.0
@@ -59,13 +60,13 @@ SCREEN_REQUEST = re.compile(
     r"|^(?:截图|截屏|截个屏)(?:一下|看看|[，。！？\s]|$)")
 SCREEN_REFUSAL = re.compile(r"(不要|不用|别|无需|不必).{0,6}(看|读|识别|描述|复述|截图|截屏)")
 # 这些原因触发的话不受话量闸门限制（用户找它 / 动了它）
-DIRECT_REASONS = ("chat", "drag", "angry", "talk", "back", "remind", "battery", "task_done",
+DIRECT_REASONS = ("chat", "drag", "peek", "angry", "talk", "back", "remind", "battery", "task_done",
                   "pearl", "arrive", "agent")
 
 # 这些原因的观察里才带 you / cursor 的坐标（别的时候坐标几乎每次都变，白占 token）
 POSITION_REASONS = ("chat", "drag", "angry", "talk", "arrive", "back")
 
-SCORES = {"drag": 10.0, "angry": 10.0, "arrive": 10.0, "agent": 8.0, "back": 6.0, "task_done": 6.0,
+SCORES = {"drag": 10.0, "peek": 10.0, "angry": 10.0, "arrive": 10.0, "agent": 8.0, "back": 6.0, "task_done": 6.0,
           "talk": 4.0, "battery": 4.0, "long_session": 3.0, "late": 3.0, "relation_up": 3.0,
           "window": 1.5, "screen": 1.2}
 
@@ -185,7 +186,7 @@ ERROR_REPEAT = 2 * 3600.0     # 同一类错误多久才再提一次（用户在
 
 # 「它为什么开口」给用户看的原因（不是给模型的 EVENT_TEXT）
 WHY_LABELS = {
-    "chat": "你跟它说话", "drag": "被你拖了", "talk": "光标在它旁边停了很久", "angry": "被拖急了",
+    "chat": "你跟它说话", "drag": "被你拖了", "peek": "你轻拖了它一下，让它看屏幕", "talk": "光标在它旁边停了很久", "angry": "被拖急了",
     "window": "你换了窗口", "back": "你刚回到电脑前", "long_session": "你在同一个程序里待了很久",
     "late": "已经很晚了", "plan_done": "没什么事，自己想说", "idle": "没什么事，自己想说",
     "screen": "屏幕上认出了新内容", "agent": "编程 agent 发来通知", "relation_up": "你们的关系近了一步",
@@ -272,6 +273,9 @@ class Director:
         self.stats_sink = _log
         self.vision_model: str | None = None       # 读带图的珍珠用；空 = 不看图，只读字
         self.screen_vision_mode = "off"           # off / roi / full；只在明确问屏幕时生效
+        self.perception_wake = "on_call"          # on_call = 只在叫它时看屏幕；auto = 切窗口 / 屏幕变化也唤醒
+        self._drag_wait = False                   # on_call：拖动开始了，等松手再决定是"搬家"还是"看一眼"
+        self._peek_at: float | None = None
         # 心事（errands.py）：模型规划 + 本地盯梢，和日常那条请求各跑各的线程
         self.errands = errands
         self.sensors = sensors
@@ -587,6 +591,19 @@ class Director:
                 self.planner.clear(sim)              # 被抓了，原来的安排作废
                 self.log("你被用户拖来拖去" if event == "drag" else "你被惹毛了，放电赶走了鼠标")
                 self.remarks.on_drag(self.wall().timestamp())
+            if event == "drag" and self.perception_wake == "on_call":
+                self._drag_wait = True               # 先别醒：松手时看是搬家（drag_end）还是轻拖（peek）
+                continue
+            if event == "drag_end":
+                if self._drag_wait:
+                    self._drag_wait = False
+                    self.bump("drag")
+                continue
+            if event == "peek":
+                self._drag_wait = False
+                self._peek(now)
+            if event == "angry":
+                self._drag_wait = False
             self.bump(event)
         sim.pending_events.clear()
         if self._agent_pending is not None and self.reason is None:
@@ -606,7 +623,8 @@ class Director:
                 self.remarks.settle(self.wall().timestamp(), dt=PERCEIVE_EVERY)
                 self._tick_relation(now)
 
-        if (self.perception is not None and not self.away and not self.quiet and self.idle_fn() < 120.0
+        if (self.perception is not None and self.perception_wake == "auto"
+                and not self.away and not self.quiet and self.idle_fn() < 120.0
                 and (getattr(self.perception, "window_read_due", lambda _now: False)(now)
                      or getattr(self.perception, "change_read_due", lambda _now: False)(now))):
             self.perception.maybe_ocr(now)
@@ -635,6 +653,13 @@ class Director:
             text, image, attempted = self._pending_chat.pop(0)
             self._start(sim, "chat", text, image=image, screen_capture_attempted=attempted)
             return
+        if self._peek_at is not None:
+            # 轻拖：等这次认字跑完（最多 5 秒）再让它开口，别对着旧内容说
+            if (now - self._peek_at < 5.0 and self.perception is not None
+                    and (getattr(self.perception, "_full_requested", False)
+                         or getattr(self.perception, "_ocr_busy", False))):
+                return
+            self._peek_at = None
         if self._pending_pearls and not self._reading and now - self._last_sent >= URGENT_GAP:
             self._start_pearl(sim, self._pending_pearls.pop(0))
             return
@@ -657,12 +682,25 @@ class Director:
             self._start(sim, self.reason or "idle", None)
         elif since < AUTO_GAP or sim.dragging or self.quiet:
             return
+        elif self.reason in ("window", "screen") and since < LOW_REASON_GAP:
+            return
         elif self.wants_reflect:
             self._start(sim, "reflect", None)
         elif self.planner.idle and (score >= WAKE_SCORE or since >= self.idle_seconds):
             self._start(sim, self.reason or ("plan_done" if self.requests else "idle"), None)
         elif score >= INTERRUPT_SCORE:
             self._start(sim, self.reason or "idle", None)
+
+    def _peek(self, now: float) -> None:
+        """轻拖：叫它看一眼屏幕。强制本地认字一次（忽略节流）；勿扰 / 隐私窗口照旧不认字。"""
+        self.log("用户轻拖了你一下，想让你看看屏幕")
+        p = self.perception
+        if p is None or self.away or self.quiet:
+            return
+        self._peek_at = now
+        if hasattr(p, "request_full"):
+            p.request_full()
+        p.maybe_ocr(now)
 
     # -- 珍珠 ---------------------------------------------------------------
     def _tick_parts(self, sim, now: float) -> None:
@@ -904,7 +942,8 @@ class Director:
         if window is None:
             return
         if app_changed and not self.away:
-            self.bump("window")
+            if self.perception_wake == "auto":
+                self.bump("window")
             self._long_marked = None
             desc = self.perception.describe()
             if desc:
@@ -914,14 +953,14 @@ class Director:
             self._long_marked = now
             self.bump("long_session")
         if not self.away:
-            if not self.quiet and idle < 120.0:   # 勿扰/长时间没操作：不截图、不认字
+            if self.perception_wake == "auto" and not self.quiet and idle < 120.0:   # 勿扰/长时间没操作：不截图、不认字
                 self.perception.maybe_ocr(now)
                 if hasattr(self.perception, "maybe_probe"):
                     self.perception.maybe_probe(now)
             # 刚认出新的一屏字：给一点分，让它趁内容新鲜时说（而不是几分钟后对着旧内容说）
             version = getattr(self.perception, "ocr_version", None)
             if version is not None and version != self._ocr_seen:
-                if self._ocr_seen is not None and self.perception.ocr_text():
+                if self._ocr_seen is not None and self.perception.ocr_text() and self.perception_wake == "auto":
                     self.bump("screen")
                 self._ocr_seen = version
 
@@ -999,7 +1038,7 @@ class Director:
             obs["screen"] = self.perception.describe()
             if hasattr(self.perception, "screen_delta"):
                 # 用户在问话就给整段（按需展开），否则只发新增行 / "没变"
-                obs.update(self.perception.screen_delta(full=bool(user_text)))
+                obs.update(self.perception.screen_delta(full=bool(user_text) or reason == "peek"))
             else:
                 text = self.perception.ocr_text()
                 if text:

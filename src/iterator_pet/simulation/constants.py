@@ -633,6 +633,9 @@ DRAG_BASE_FOLLOW_DEG = 6.0
 FLING_GAIN = 0.45
 FLING_MAX_SPEED = 12.0
 FLING_TICKS = 14
+# 轻拖 = 叫它看一眼：松手时总位移（屏幕像素）小于这个、且按住不到 PEEK_MAX_SECONDS 秒
+PEEK_MAX_MOVE_PX = 40.0
+PEEK_MAX_SECONDS = 0.8
 FLING_DECAY = 0.85
 # P1 抓底座拖拽：直接操纵的限速（°/tick）。2° ≈ 18 px/tick ≈ 730 px/s（本机腔室
 # 每象限 821 px / 90°）。比常规漫游的 0.12/0.45 快得多，因为这是"手在拖"，不是滑车自己走。

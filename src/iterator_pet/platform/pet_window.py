@@ -1195,6 +1195,7 @@ class PetWindow(PetCanvas):
             sensors.BLACKLIST = tuple(cfg.perception_blacklist or DEFAULT_BLACKLIST)
             self.director.vision_model = getattr(cfg, "llm_vision_model", "") or None
             self.director.screen_vision_mode = getattr(cfg, "screen_vision", "off")
+            self.director.perception_wake = getattr(cfg, "perception_wake", "on_call")
             self.director.mute_until = float(getattr(cfg, "quiet_until", 0.0) or 0.0)
         self.simulation.pool_lines = self.director is None
         self.simulation.pending_events.clear()
@@ -1587,6 +1588,7 @@ class PetWindow(PetCanvas):
             director.talkativeness = float(cfg.llm_talkativeness)
             director.daily_token_cap = int(cfg.llm_daily_token_cap)
             director.screen_vision_mode = cfg.screen_vision
+            director.perception_wake = cfg.perception_wake
             director.task_workspace = self.task_workspace()
         if "workspace_dir" in changed:
             from ..brain.habits.store import workspace_path

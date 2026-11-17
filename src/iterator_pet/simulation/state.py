@@ -207,6 +207,9 @@ class SimulationState:
         self.territory: dict | None = None
         self.territory_version = 0               # 每改一次 +1；窗口层据此存盘
         self._drop_pending = False                # 刚松手：甩完以后把落点设成定点
+        self._drag_start: tuple[float, float] | None = None   # 本次拖动按下的点、起始 tick、离按下点最远多少（仿真坐标）
+        self._drag_start_tick = 0
+        self._drag_far = 0.0
         self.scale = 1.5
         self._drag_prev_point: tuple[float, float] | None = None
         # 松手后的"甩"：自己积分一小段，不依赖 wander 的贝塞尔（那条路会把目标夹回臂展内）
@@ -345,6 +348,7 @@ class SimulationState:
         self.clear_directive()                  # 被抓住了，导演的指令作废
         self.drag_mode = mode
         self.drag_point = point
+        self._drag_start, self._drag_start_tick, self._drag_far = point, self.ticks, 0.0
         if point is not None:
             self.drag_offset = (
                 self.creature.chunk0[0] - point[0],
@@ -356,6 +360,8 @@ class SimulationState:
 
     def drag_to(self, point: tuple[float, float] | None) -> None:
         self.drag_point = point
+        if point is not None and self._drag_start is not None:
+            self._drag_far = max(self._drag_far, C.dist(self._drag_start, point))
         if point is not None:
             self._drag_samples.append((self.ticks, point))
             if len(self._drag_samples) > 5:
@@ -364,6 +370,16 @@ class SimulationState:
     def end_drag(self, fling: bool = True) -> None:
         if self.drag_mode is None:
             return
+        # 轻拖（位移小、时间短）= 叫它看一眼：不甩、不把落点设成新定点，只发 peek；
+        # 拖远了 = 正常搬家，发 drag_end 让导演决定要不要因此唤醒。只有正常松手才算，中途被打断（fling=False）不发。
+        light = (fling and self._drag_start is not None
+                 and self._drag_far * self.scale < C.PEEK_MAX_MOVE_PX
+                 and (self.ticks - self._drag_start_tick) / C.GAME_HZ < C.PEEK_MAX_SECONDS)
+        if fling and not self.pool_lines:
+            self.pending_events.append("peek" if light else "drag_end")
+        if light:
+            fling = False
+        self._drag_start = None
         self.drag_mode = None
         self.drag_point = None
         self.drag_cooldown = C.DRAG_COOLDOWN_TICKS
@@ -389,7 +405,7 @@ class SimulationState:
                 self.temper.drain_fling(speed * self.scale * C.GAME_HZ)
         self._drag_samples.clear()
         # 拖到哪就待在哪（"拖开，别挡视野"）：甩完停下后，把落点设成定点
-        self._drop_pending = True
+        self._drop_pending = not light
         self.wander.current = chunk0
         self.wander.next = chunk0
         self.wander.progress = 1.0

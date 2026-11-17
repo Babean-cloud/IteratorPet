@@ -353,6 +353,7 @@ def test_low_salience_waits_urgent_fires(tmp_path):
     sim = _sim()
     clock = Clock()
     director = _director(tmp_path, {"say": None, "plan": [{"do": "wait", "s": 300}]}, clock=clock)
+    director.perception_wake = "auto"                # on_call 下拖动要等松手才唤醒，见 test_perception_wake.py
     director.planner.load([{"do": "wait", "s": 300}])
     clock.now += AUTO_GAP + 1
     director.bump("window")
