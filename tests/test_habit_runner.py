@@ -6,7 +6,12 @@ import time
 import pytest
 
 from iterator_pet.brain.habits import runner as R
-from iterator_pet.brain.habits.runner import HabitRunner, WriteDenied, check_write
+from pathlib import Path
+from types import SimpleNamespace
+
+from iterator_pet.brain.habits.runner import HabitRunner, WriteDenied
+from iterator_pet.brain.tools.paths import Env, resolve
+from iterator_pet.brain.tools.policy import ALLOW, decide
 from iterator_pet.brain.habits.store import HabitState, HabitStore
 
 from test_habit_author import HABIT, SKILL
@@ -49,6 +54,19 @@ class FakeWeb:
 
     def fetch(self, url):
         return "页面正文"
+
+
+def check_write(root, name, scope, rel):
+    """习惯想写 ``rel`` 的判断（和运行器同一套：路径归一 → paths.resolve → policy.decide）；
+    能写返回落地路径，不能写抛 ``WriteDenied``。"""
+    me = SimpleNamespace(store=SimpleNamespace(root=root))
+    raw = HabitRunner._norm(me, SimpleNamespace(name=name), scope, rel, write=True)
+    env = Env(Path(root))
+    path = resolve(env, raw).path
+    verdict, reason = decide("habit", "write", path, env, scope=scope, habit=name)
+    if verdict != ALLOW:
+        raise WriteDenied(reason)
+    return path
 
 
 def run_to_end(runner):
@@ -174,7 +192,7 @@ def test_reads_whole_workspace_but_not_outside(tmp_path):
     runner.start(store.get("idea-review"), REVIEW | {"run": "task"})
     run_to_end(runner)
     outs = [m[-1]["content"] for m in client.messages[1:]]
-    assert "idea-review/" in outs[0] and outs[1].startswith("拒绝越界") and "帮我记想法" in outs[2]
+    assert "idea-review/" in outs[0] and outs[1].startswith("拒绝") and "帮我记想法" in outs[2]
 
 
 # -- 预算 --------------------------------------------------------------------

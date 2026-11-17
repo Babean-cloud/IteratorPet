@@ -7,11 +7,11 @@ import pytest
 
 from iterator_pet.brain.habits import author as A
 from iterator_pet.brain.habits import store as S
-from iterator_pet.brain.habits.runner import HabitRunner, WriteDenied, check_write, script_block_reason
+from iterator_pet.brain.habits.runner import HabitRunner, WriteDenied, script_block_reason
 from iterator_pet.brain.habits.store import HabitError, HabitState, HabitStore
 
 from test_habit_author import FakeClient, SKILL
-from test_habit_runner import run_to_end
+from test_habit_runner import run_to_end, check_write
 from test_habit_scheduler import Rig, T, hab
 
 PUSH = {"id": "push", "type": "time", "at": "23:00", "days": "daily", "run": "script", "script": "scripts/sync.ps1"}

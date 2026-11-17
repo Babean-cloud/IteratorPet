@@ -9,8 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ...config import config_dir
-from ..executor import OutsideWorkspace, resolve_inside
-from .grants import GrantStore, inside, protected
+from .grants import GrantStore, inside
 
 
 class FileDenied(ValueError):
@@ -18,7 +17,7 @@ class FileDenied(ValueError):
 
 
 class EnvBinding:
-    """U2：让 ``HabitFiles`` 改用共用的路径解析 / 权限判断（brain/tools）。
+    """每次写 / 删都要带：路径解析和权限判断走共用的 ``brain/tools``。
     ``env`` 是当前的“地图”，``who`` 是 task / habit，``scope`` / ``habit`` 是习惯的写入档位和名字。"""
 
     def __init__(self, env, who: str = "habit", scope: str | None = None, habit: str | None = None):
@@ -33,9 +32,9 @@ class HabitFiles:
         self.now = now
         self.usage_path = config_dir() / "grants_outside_usage.json"
 
-    def _target_env(self, path: str, action: str, bind: EnvBinding) -> tuple[Path, str]:
-        """共用层的版本：``paths.resolve`` + ``policy.decide``；返回 (真实路径, workspace / grant / new)。"""
-        from ..tools.paths import GRANT, OTHER, TASK, WORKSPACE, PathError, resolve
+    def _target(self, path: str, action: str, bind: EnvBinding) -> tuple[Path, str]:
+        """``paths.resolve`` + ``policy.decide``；返回 (真实路径, workspace / grant / new)。"""
+        from ..tools.paths import GRANT, TASK, WORKSPACE, PathError, resolve
         from ..tools.policy import ALLOW, decide
 
         try:
@@ -52,34 +51,6 @@ class HabitFiles:
         if not resolved.path.parent.is_dir() and action == "write":
             raise FileDenied("外部新建文件要求父文件夹已存在")
         return resolved.path, "new"
-
-    def _target(self, path: str, action: str = "write", bind: EnvBinding | None = None) -> tuple[Path, str]:
-        if bind is not None:
-            return self._target_env(path, action, bind)
-        raw = str(path or "").strip()
-        if not raw:
-            raise FileDenied("path 是空的")
-        if ":" in raw[2:]:
-            raise FileDenied("路径里不能带冒号")
-        try:
-            return resolve_inside(self.root, raw), "workspace"
-        except OutsideWorkspace:
-            pass
-        if not os.path.isabs(raw):
-            raise FileDenied("工作区外只能用完整路径")
-        target = Path(os.path.realpath(raw))
-        if self.grants is None:
-            raise FileDenied("授权表没启动")
-        if self.grants is not None and self.grants.covering(target) is not None:
-            return target, "grant"
-        if self.grants is not None and self.grants.expired_covering(target):
-            raise FileDenied("这个文件夹的授权已过期")
-        reason = protected(target, new_file=True)
-        if reason:
-            raise FileDenied(reason)
-        if not target.parent.is_dir():
-            raise FileDenied("外部新建文件要求父文件夹已存在")
-        return target, "new"
 
     def _safe_path(self, path: Path) -> Path:
         # 去掉盘符冒号；其余路径按原目录层级保存，便于人工找回。
@@ -120,22 +91,16 @@ class HabitFiles:
         """覆盖前存旧版本（委托任务的导出也用）。"""
         self._backup(target)
 
-    def write(self, path: str, content: str, bind: EnvBinding | None = None) -> Path:
+    def write(self, path: str, content: str, bind: EnvBinding) -> Path:
         target, kind = self._target(path, "write", bind)
         if target.is_dir():
             raise FileDenied("这是个目录")
-        if kind == "workspace":
-            if bind is None:
-                from .runner import check_write
-
-                # grants 档在工作区内等同 workspace 档；习惯本体仍然受保护。
-                target = check_write(self.root, "", "workspace", path)
-        elif kind == "grant":
+        if kind == "grant":
             if target.exists():
                 if not target.is_file():
                     raise FileDenied("只能覆盖普通文件")
                 self._backup(target)
-        else:
+        elif kind == "new":
             stem, suffix = target.stem, target.suffix
             candidate = target
             number = 2
@@ -153,14 +118,10 @@ class HabitFiles:
             self.grants.use(target)
         return target
 
-    def delete(self, path: str, bind: EnvBinding | None = None) -> Path:
+    def delete(self, path: str, bind: EnvBinding) -> Path:
         target, kind = self._target(path, "delete", bind)
         if kind == "new":
             raise FileDenied("未授权文件夹里的已有文件不能删除")
-        if kind == "workspace" and bind is None:
-            from .runner import check_write
-
-            target = check_write(self.root, "", "workspace", path)
         if not target.is_file():
             raise FileDenied("只能删除已有的普通文件")
         try:

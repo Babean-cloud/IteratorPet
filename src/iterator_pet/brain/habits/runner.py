@@ -1,9 +1,10 @@
 """task 类习惯的后台运行（设计稿 §5.2、§7.2）。
 
 和委托任务的执行器（``executor.AgentRunner``）是两条路：委托任务是用户当面交代、可以批命令、只认一个任务文件夹；
-习惯是后台定时跑、没人批准，所以工具更少——只有读（整个工作区）、写（只限自己的 notes，或 ``write=workspace``
-时整个工作区，但**永远写不了** SKILL.md / habit.json / request.md / log.jsonl）、联网（权限里写了才有）、finish。
-不开 ``run_command``。路径解析、读文档、联网沿用 executor / docs / web 里现成的。
+习惯是后台定时跑、没人批准，所以工具更少——读（``tools.fs.ReadTools``）、写（只限自己的 notes，或 ``write=workspace``
+时整个工作区，但**永远写不了** SKILL.md / habit.json / request.md / log.jsonl；``grants`` 档还能写授权 / 任务文件夹）、
+联网（权限里写了才有）、finish。不开 ``run_command``。路径解析和权限判断都在 ``brain/tools``（paths / policy），
+落盘（旧版本、回收站、外部新建额度、续期）在 ``habits/files.py``。
 
 预算：每次运行的步数和 token、这个习惯当天的 token；到了就强制收尾，已经写好的文件保留，结果记成 ``over_budget``。
 git 提交、记账、开口都在主线程（导演）里做，这里只管跑。
@@ -21,47 +22,31 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from ..docs import DOC_SUFFIXES, DocError, read_document
-from ..executor import (LIST_LIMIT, READ_LIMIT, WRITE_LIMIT, OutsideWorkspace, _clip, command_warnings,
-                        resolve_inside, run_powershell)
+from ..docs import DocError
+from ..executor import READ_LIMIT, WRITE_LIMIT, command_warnings, run_powershell
 from ..prompt import PERSONAS
-from ..tools.commands import paths_known
+from ..tools.commands import OUTSIDE, WRITE_LIKE
 from ..tools.fs import DATA_NOTE, ReadTools
 from ..tools.paths import PREFIX, WORKSPACE, Env, PathError, resolve
 from ..tools.policy import ALLOW, decide
 from ..web import WebError
-from .store import PROTECTED_FILES
 from .files import EnvBinding, FileDenied, HabitFiles
 from .grants import inside
 
-PROTECTED_NAMES = frozenset(name.lower() for name in PROTECTED_FILES) | {"log.jsonl", "grants.json"}
-PROTECTED_DIRS = frozenset({".git", ".history", ".trash"})
 SAY_LIMIT = 40
 DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
 SCRIPT_TIMEOUT = 120.0
 SCRIPT_OUTPUT = 2000
-OUTSIDE = "涉及任务文件夹以外的路径"            # executor.DANGER 里那一条的说明
-WRITE_LIKE = re.compile(r"\b(copy|move|remove|rename|set|add|out|new|clear|tee|export)-[a-z]+|\b(cp|mv|rm|del|ren|copy|move|mkdir|md)\b|>",
-                        re.I)
 
 
-SCRIPT_PATHS = re.compile(r'"([A-Za-z]:[\\/][^"]+)"|\'([A-Za-z]:[\\/][^\']+)\'|([A-Za-z]:[\\/][^\s;|>&]+)')
-
-
-def script_block_reason(text: str, root=None, grants=None, env: Env | None = None) -> str:
-    """脚本该不该跑（权限与回退.md “执行命令”一行）：只涉及工作区就直接跑；出现工作区外的路径、又像写或删，就不跑。
-    返回空串 = 可以跑，否则是不跑的原因。注意：这只拦住“明着写出来”的越界，是提醒不是沙箱。"""
-    warnings = command_warnings(text)
-    if OUTSIDE in warnings and env is not None:                 # U2：共用的路径判断（含任务文件夹、受保护文件）
-        if paths_known(text, env, "habit"):
-            warnings.remove(OUTSIDE)
-    elif OUTSIDE in warnings and root is not None and grants is not None:
-        paths = [next(part for part in hit if part) for hit in SCRIPT_PATHS.findall(text)]
-        dynamic = re.search(r"\$env:|~[\\/]|\.\.[\\/]|\\\\", text, re.I)
-        if paths and not dynamic and all(inside(path, root) or grants.covering(path) is not None for path in paths):
-            warnings.remove(OUTSIDE)
+def script_block_reason(text: str, env: Env | None = None) -> str:
+    """脚本该不该跑（权限与回退.md “执行命令”一行）：只涉及习惯工作区 / 任务文件夹 / 授权文件夹就直接跑；
+    出现这三处以外的路径、又像写或删，就不跑。返回空串 = 可以跑，否则是不跑的原因。
+    不给 ``env``（作者写脚本时还没有环境）就当作“没有已知的地方”：任何明写的绝对路径都算外面。
+    注意：这只拦住“明着写出来”的越界，是提醒不是沙箱。"""
+    warnings = command_warnings(text, env)
     if OUTSIDE not in warnings:
         return ""
     others = [w for w in warnings if w != OUTSIDE]
@@ -73,33 +58,6 @@ def script_block_reason(text: str, root=None, grants=None, env: Env | None = Non
 
 class WriteDenied(ValueError):
     pass
-
-
-def check_write(root: str | Path, name: str, scope: str, rel) -> Path:
-    """习惯想写 ``rel``：能写就返回落地后的真实路径，不能写抛 ``WriteDenied``（说明给模型看）。"""
-    raw = str(rel or "").strip()
-    if not raw:
-        raise WriteDenied("path 是空的")
-    if ":" in DRIVE.sub("", raw, count=1):
-        raise WriteDenied("路径里不能带冒号")
-    try:
-        target = resolve_inside(root, raw)
-    except OutsideWorkspace as exc:
-        raise WriteDenied(f"{exc}（只能写工作区里面）") from None
-    base = Path(os.path.realpath(root))
-    parts = [p.rstrip(". ").lower() for p in target.relative_to(base).parts]    # Windows 会吞掉名字末尾的点和空格
-    if any(p in PROTECTED_DIRS or p.startswith(".git") for p in parts):
-        raise WriteDenied("那是程序自己管的目录，不能写")
-    if len(parts) >= 3 and parts[0] == "habits" and parts[2] == "scripts" or "scripts" in parts and parts[0] == "habits":
-        raise WriteDenied("scripts 里的脚本只有用户亲口要求时才能由作者写，你写不了")
-    if parts and parts[-1] in PROTECTED_NAMES:
-        raise WriteDenied(f"{target.name} 是习惯的本体 / 记录，只有用户能改，你写不了")
-    if scope != "workspace":
-        notes = Path(os.path.realpath(base / "habits" / name / "notes"))
-        if os.path.normcase(str(target)) != os.path.normcase(str(notes)) \
-                and not os.path.normcase(str(target)).startswith(os.path.normcase(str(notes)) + os.sep):
-            raise WriteDenied(f"你只能写自己的 notes 文件夹（habits/{name}/notes/）")
-    return target
 
 
 @dataclass
@@ -265,7 +223,7 @@ class HabitRunner:
                 run.summary = run.error
                 return
             text = path.read_text(encoding="utf-8-sig")
-            reason = script_block_reason(text, self.store.root, self.grants, self._env())
+            reason = script_block_reason(text, self._env())
             if reason:
                 run.state, run.summary = "blocked", f"没有运行 {rel}：{reason}"
                 return
@@ -374,7 +332,7 @@ class HabitRunner:
         target = os.path.realpath(os.path.join(str(base), text))
         if not inside(target, base):
             why = f"{text} 不在工作区里（相对路径按习惯工作区算；工作区外请写完整路径）"
-            raise WriteDenied(why) if write else OutsideWorkspace(why)
+            raise WriteDenied(why) if write else PathError(why)
         return target
 
     def _tool(self, run, habit, scope: str, web, name: str, args: dict, seen: set) -> str:
@@ -443,19 +401,5 @@ class HabitRunner:
             return f"没有这个工具：{name}"
         except (WriteDenied, FileDenied, PathError) as exc:
             return f"拒绝：{exc}"
-        except OutsideWorkspace as exc:
-            return f"拒绝越界：{exc}"
         except (OSError, WebError, DocError) as exc:
             return f"出错：{exc}"
-
-    @staticmethod
-    def _read_path(root, scope: str, raw) -> Path:
-        if scope != "grants":
-            return resolve_inside(root, raw)
-        path = Path(os.path.realpath(str(raw or "."))) if os.path.isabs(str(raw or "")) else resolve_inside(root, raw)
-        if not inside(path, root):
-            from .grants import protected
-
-            if protected(path, new_file=True):
-                raise FileDenied("这个位置不提供给习惯读取")
-        return path

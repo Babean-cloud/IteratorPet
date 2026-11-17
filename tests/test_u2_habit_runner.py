@@ -126,7 +126,7 @@ def test_reads_with_prefixes_and_search(tmp_path):
     (r.auth / "a.md").write_text("授权夹", encoding="utf-8")
     assert "授权夹" in r.use("read_file", path=str(r.auth / "a.md"))
     assert "ideas.md" in r.use("search", query="点子")
-    assert r.use("read_file", path="../x.md").startswith("拒绝越界")
+    assert r.use("read_file", path="../x.md").startswith("拒绝")
     assert r.use("read_file", path="habits/idea-review/.git/config").startswith(("不能读", "没找到", "拒绝"))
 
 

@@ -7,9 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from iterator_pet.brain.habits.files import FileDenied, HabitFiles
+from iterator_pet.brain.habits.files import EnvBinding, FileDenied, HabitFiles
 from iterator_pet.brain.habits.grants import GrantError, GrantStore
 from iterator_pet.brain.habits.runner import script_block_reason
+from iterator_pet.brain.tools.paths import Env
 from iterator_pet.brain.commands import parse
 from iterator_pet.platform.quick_bar import execute
 
@@ -33,6 +34,10 @@ def setup(tmp_path):
     folder.mkdir()
     grants = GrantStore(tmp_path / "grants.json", now=clock)
     return clock, root, folder, grants
+
+
+def bind(root, grants, scope="grants"):
+    return EnvBinding(Env(root, None, grants), "habit", scope, "idea-review")
 
 
 def test_grant_expiry_renew_upgrade_and_persist(tmp_path):
@@ -91,13 +96,13 @@ def test_backup_before_overwrite_and_expired_write_denied(tmp_path):
     files = HabitFiles(root, grants, now=clock)
     target = folder / "note.txt"
     target.write_text("旧内容", encoding="utf-8")
-    files.write(str(target), "新内容")
+    files.write(str(target), "新内容", bind(root, grants))
     assert target.read_text(encoding="utf-8") == "新内容"
     backups = list((root / ".history/grants").rglob("*.bak"))
     assert len(backups) == 1 and backups[0].read_text(encoding="utf-8") == "旧内容"
     clock.later(4)
     with pytest.raises(FileDenied, match="过期"):
-        files.write(str(target), "不应写入")
+        files.write(str(target), "不应写入", bind(root, grants))
     assert target.read_text(encoding="utf-8") == "新内容"
 
 
@@ -109,11 +114,11 @@ def test_delete_uses_recycle_bin_or_fallback(tmp_path, monkeypatch):
     target.write_text("可恢复", encoding="utf-8")
     calls = []
     monkeypatch.setitem(sys.modules, "send2trash", SimpleNamespace(send2trash=lambda path: (calls.append(path), Path(path).unlink())))
-    files.delete(str(target))
+    files.delete(str(target), bind(root, grants))
     assert calls == [str(target)] and not target.exists()
     target.write_text("备份", encoding="utf-8")
     monkeypatch.setitem(sys.modules, "send2trash", None)
-    files.delete(str(target))
+    files.delete(str(target), bind(root, grants))
     trash = list((root / ".trash/grants").rglob("old.txt"))
     assert len(trash) == 1 and trash[0].read_text(encoding="utf-8") == "备份" and not target.exists()
 
@@ -126,23 +131,23 @@ def test_ungranted_new_file_renames_and_limits(tmp_path, monkeypatch):
     files = HabitFiles(root, grants, config, clock)
     target = other / "x.txt"
     target.write_text("原件", encoding="utf-8")
-    created = files.write(str(target), "ab")
+    created = files.write(str(target), "ab", bind(root, grants))
     assert created.name == "x (2).txt" and target.read_text(encoding="utf-8") == "原件"
     with pytest.raises(FileDenied, match="额度"):
-        files.write(str(target), "cd")
+        files.write(str(target), "cd", bind(root, grants))
     with pytest.raises(FileDenied, match="隐藏"):
-        files.write(str(other / ".secret"), "a")
+        files.write(str(other / ".secret"), "a", bind(root, grants))
     monkeypatch.setenv("PATH", str(other))
     with pytest.raises(FileDenied, match="PATH"):
-        files.write(str(other / "new.txt"), "a")
+        files.write(str(other / "new.txt"), "a", bind(root, grants))
 
 
 def test_script_grant_and_autonomous_reply_ignored(tmp_path):
     clock, root, folder, grants = setup(tmp_path)
     grants.add(folder)
     script = f'Set-Content "{folder / "x.txt"}" -Value ok'
-    assert script_block_reason(script, root, grants) == ""
-    assert script_block_reason(f'Set-Content "{tmp_path / "other.txt"}" -Value ok', root, grants)
+    assert script_block_reason(script, Env(root, None, grants)) == ""
+    assert script_block_reason(f'Set-Content "{tmp_path / "other.txt"}" -Value ok', Env(root, None, grants))
     assert parse("/grants").name == "grants"
     pet = SimpleNamespace(grants=grants)
     assert str(folder) in execute(pet, "/grants")[1]

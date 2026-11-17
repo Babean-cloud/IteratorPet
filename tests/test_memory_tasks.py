@@ -15,7 +15,7 @@ from iterator_pet.brain.chatlog import ChatLog
 from iterator_pet.brain.context import TURNS_KEEP, TURNS_MAX, Context
 from iterator_pet.brain.director import AUTO_GAP, CHAT_WINDOW, FOLD_BATCH, REFLECT_FULL, Director
 from iterator_pet.brain.executor import (
-    AgentRunner, OutsideWorkspace, command_warnings, resolve_inside, tool_specs,
+    AgentRunner, command_warnings, tool_specs,
 )
 from iterator_pet.brain.memory import Memory
 from iterator_pet.brain.profiles import character_dir, migrate_legacy
@@ -250,15 +250,6 @@ def test_recall_finds_old_topics(tmp_path):
 
 
 # -- 执行器 --------------------------------------------------------------------------
-def test_resolve_inside_blocks_escapes(tmp_path):
-    root = tmp_path / "ws"
-    (root / "sub").mkdir(parents=True)
-    assert resolve_inside(root, "sub/a.txt") == (root / "sub" / "a.txt").resolve()
-    for bad in ("../x.txt", str(tmp_path / "other.txt"), "sub/../../x"):
-        with pytest.raises(OutsideWorkspace):
-            resolve_inside(root, bad)
-
-
 def test_command_warnings_flag_dangerous_forms():
     assert "会删除文件" in command_warnings("Remove-Item -Recurse .\\build")
     assert "会联网" in command_warnings("iwr https://example.com -OutFile a")

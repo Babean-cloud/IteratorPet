@@ -5,9 +5,9 @@ DSH 的可写沙箱在用户机器上起不来 pwsh（0xC0000142，见 README �
 参考了 fp-agent（https://github.com/zpb911km/fp-agent）的工具循环，但只取其意、不嵌它的代码。
 
 工具：
-* ``list_dir`` / ``read_file``：只能看任务文件夹里面（先 realpath 再比对，软链接 / 联接点 /
-  ``..`` 都绕不出去）；
-* ``write_file``：只在「可写」模式下提供，同样限定在任务文件夹里；
+* ``list_dir`` / ``read_file`` / ``search``：``tools.fs.ReadTools``，范围和权限由 ``tools.policy`` 定
+  （习惯工作区、任务文件夹、授权文件夹，其他普通位置也能读；系统和桌宠自己的目录不行）；
+* ``write_file``：只在「可写」模式下提供，任务 / 授权文件夹直接写，其他地方只许新建（``habits.files.HabitFiles``）；
 * ``run_command``：用系统自带的 Windows PowerShell 5.1 跑一条命令。**每一条都先停下来**，
   在对话窗口里给用户看完整命令，用户点「允许」才执行，默认拒绝。命令本身以用户权限运行，
   不受只读限制——确认卡上写明了这一点；危险写法（删除、联网、改注册表……）会标出来，
@@ -19,7 +19,7 @@ DSH 的可写沙箱在用户机器上起不来 pwsh（0xC0000142，见 README �
 * ``web_search`` / ``web_fetch``：**默认不给**。只有 ``AgentRunner(web=…)`` 配了、并且这个任务在确认卡上
   勾了「联网」（``start(web=True)``）才有（``web.py``）；返回的网页内容一律当数据，抓网页拒绝内网地址。
 
-不给的：改桌宠自己、读任务文件夹以外的东西。子进程环境里去掉 ``DEEPSEEK_API_KEY``。
+不给的：改桌宠自己、读系统和桌宠自己的目录。子进程环境里去掉 ``DEEPSEEK_API_KEY``。
 和 dsh 一样，任务只能由用户在对话窗口亲手发起，导演（看屏幕的那个模型）调不到这里。
 """
 
@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from .docs import DOC_SUFFIXES, EXPORT_FORMATS, DocError, export, read_document
+from .docs import EXPORT_FORMATS, DocError, export
 from .tasks import Task, _kill_tree
 from .tools.commands import OUTSIDE as _OUTSIDE, command_paths, paths_known
 from .tools.fs import ReadTools
@@ -56,7 +56,6 @@ TURN_TOKENS = 6000            # 每一轮最多输出多少 token：write_file �
 OUTPUT_LIMIT = 6000
 READ_LIMIT = 20000
 WRITE_LIMIT = 200_000
-LIST_LIMIT = 200
 
 # 只是提醒（标红），不是防线：PowerShell 的写法千变万化，靠正则拦不住。
 DANGER = (
@@ -72,21 +71,6 @@ DANGER = (
     (r"set-executionpolicy|\bicacls\b|\btakeown\b|\bnet\s+(user|localgroup)\b|set-acl", "会改权限或账户"),
     (r"(^|[\s'\"(=])[a-z]:[\\/]|\\\\|\.\.[\\/]|\$env:|~[\\/]", "涉及任务文件夹以外的路径"),
 )
-
-
-class OutsideWorkspace(ValueError):
-    pass
-
-
-def resolve_inside(root: str | Path, rel: str | None) -> Path:
-    """把模型给的路径落到任务文件夹里；出了文件夹就抛 ``OutsideWorkspace``。"""
-    base = os.path.realpath(root)
-    raw = str(rel or ".").strip() or "."
-    target = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(base, raw))
-    nb, nt = os.path.normcase(base), os.path.normcase(target)
-    if nt != nb and not nt.startswith(nb.rstrip("\\/") + os.sep):
-        raise OutsideWorkspace(f"{raw} 不在任务文件夹里")
-    return Path(target)
 
 
 def command_warnings(command: str, env: Env | None = None) -> list[str]:
@@ -517,7 +501,7 @@ class AgentRunner:
             if name == "run_command":
                 return self._command(task, str(args.get("command") or ""), str(args.get("why") or ""))
             return f"没有这个工具：{name}"
-        except (OutsideWorkspace, PathError) as exc:
+        except PathError as exc:
             self._note(task, f"拒绝越界：{exc}")
             return f"拒绝：{exc}"
         except FileDenied as exc:
