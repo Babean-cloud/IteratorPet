@@ -111,7 +111,7 @@ FORMAT = """
     {"tool":"read_file","path":"习惯:idea-capture/notes/ideas.md"}  读文件（太长会截断，可加 "offset":字数 接着读）
     {"tool":"search","query":"关键词","where":"习惯:idea-capture"}  在文件里按关键词逐行搜（where 可省，省了就搜三处；多个词要同时在一行里）
   "sources": 回复里凡是说"我记过 / 文件里写着 / 笔记里有"这类话，必须填：你依据的文件路径数组（照 tool_results 里回显的路径写，最多 5 个）；没用到文件就 null
-  "habit_use": 用户这句话命中了习惯目录里某个 chat 触发时才填：{"name":"习惯名","trigger":"触发id","input":"用户的原话或要点"}，程序会替你记下，不用再说"记下了"，否则 null
+  "habit_use": 用户这句话命中了习惯目录里某个 chat 触发时才填：{"name":"习惯名","trigger":"触发id","input":"写成一句现象（用户怎么说的、发生了什么），不要整段照抄用户的长回复或编号列表"}，程序会替你记下，不用再说"记下了"，否则 null
   "habit_edit": 用户亲口要求建立 / 修改 / 暂停 / 恢复 / 撤回 / 删除某个"习惯"（长期重复做的事、工作流）时才填：
     {"op":"create"|"update"|"pause"|"resume"|"revert"|"delete","name":"习惯名（create 可省）","brief":"一句话：要建什么 / 改什么"}。
     "改回去"、"撤销刚才那个改动" = revert。想回到更早的样子（"回到上周的版本 / 回到昨天那样"）：revert 再加 "to":"YYYY-MM-DD"

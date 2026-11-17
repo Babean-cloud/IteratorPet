@@ -70,6 +70,20 @@ SCORES = {"drag": 10.0, "angry": 10.0, "arrive": 10.0, "agent": 8.0, "back": 6.0
           "window": 1.5, "screen": 1.2}
 
 
+NOTE_MAX = 200      # 记一笔最长多少字（超了截到句末，没有句末就硬截，都加"…"）
+
+
+def _one_sentence(text: str) -> str:
+    """记一笔的内容：空白并成一行；太长就截到 NOTE_MAX 以内最后一个句末标点，没有就硬截。"""
+    flat = " ".join(str(text).split())
+    if len(flat) <= NOTE_MAX:
+        return flat
+    cut = flat[:NOTE_MAX]
+    ends = [cut.rfind(c) for c in "。！？!?；;"] + [cut.rfind(". ")]
+    end = max(ends)
+    return (cut[:end + 1] if end >= NOTE_MAX // 3 else cut.rstrip()) + "…"
+
+
 def _log(message: str) -> None:
     try:
         from ..config import config_dir
@@ -1534,17 +1548,18 @@ class Director:
             _log(f"habit_use 对不上（{str(use)[:80]}）")
             return
         text = use.get("input") if isinstance(use.get("input"), str) and use["input"].strip() else user_text
+        text = _one_sentence(text)
         try:
-            path = self.habits.append_note(habit.name, self.habits.note_file(habit), text.strip()[:400])
+            path = self.habits.append_note(habit.name, self.habits.note_file(habit), text)
         except OSError as exc:
             _log(f"habit_use 写不进去：{exc}")
             return
         self.habits.append_log(habit.name, {"trigger": trigger["id"], "kind": "inline", "tokens": 0, "steps": 0,
-                                            "result": "ok", "summary": text.strip()[:80], "files": [path]})
+                                            "result": "ok", "summary": text[:80], "files": [path]})
         if self.habit_state is not None:
             self.habit_state.mark_run(habit.name, trigger["id"], self.wall().timestamp())
         self.habits.commit(f"记一笔：{habit.name}", f"habits/{habit.name}/notes", f"habits/{habit.name}/log.jsonl")
-        self.log(f"习惯「{habit.title}」记了一笔：{text.strip()[:40]}")
+        self.log(f"习惯「{habit.title}」记了一笔：{text[:40]}")
 
     def _habit_edit(self, sim, edit: dict, user_text: str) -> None:
         from .habits.store import HabitError

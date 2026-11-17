@@ -168,3 +168,21 @@ def test_expanded_placeholder_name_is_written(tmp_path):
     director.apply(sim, USE, "chat", user_text="x")
     notes = tmp_path / "ws" / "habits" / "idea-review" / "notes"
     assert [f.name for f in notes.iterdir()] == ["feedback-2026-11-02_2026-11-08.md"]
+
+
+# ---- F2：记一笔只写一句 ----
+
+def test_long_multiline_input_becomes_one_short_line(tmp_path):
+    store, _, director, sim = make(tmp_path)
+    long = "\n".join(f"{i}. 这是第{i}条很长的回复内容，说了很多很多话。" for i in range(1, 30))
+    director.apply(sim, {"habit_use": {"name": "idea-review", "trigger": "capture", "input": long}}, "chat", user_text="x")
+    text = (tmp_path / "ws" / "habits" / "idea-review" / "notes" / "ideas.md").read_text(encoding="utf-8")
+    line = [ln for ln in text.splitlines() if ln.startswith("- 21:14")][0]
+    assert "\n" not in line and len(line) <= 215 and line.endswith(("。", "…"))
+
+
+def test_short_input_untouched_and_hard_cut_without_punctuation():
+    from iterator_pet.brain.director import NOTE_MAX, _one_sentence
+    assert _one_sentence("  一句\n话 ") == "一句 话"
+    out = _one_sentence("字" * 500)
+    assert len(out) == NOTE_MAX + 1 and out.endswith("…")
