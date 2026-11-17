@@ -131,7 +131,7 @@ class TaskConfirm(FramedDialog):
         if self.dsh is not None:
             self.dsh.toggled.connect(self._dsh_toggled)
         self.folder = QLineEdit(workspace)
-        browse = QPushButton("选择…")
+        browse = QPushButton("浏览…")
         browse.clicked.connect(self._browse)
         folder_row = QHBoxLayout()
         folder_row.setSpacing(GAP_S)
@@ -150,7 +150,7 @@ class TaskConfirm(FramedDialog):
         self.body.addWidget(self.web)
         notes = QVBoxLayout()
         notes.setSpacing(4)
-        notes.addWidget(label(f"{pronoun}只能碰这个文件夹里的文件。要运行命令时，每一条都会先在这里给你看，"
+        notes.addWidget(label(f"读：这个文件夹、习惯笔记、授权文件夹；写：只读模式不写，可写模式写这个文件夹（别处只能新建）。要运行命令时，每一条都会先在这里给你看，"
                               "你点「允许」才运行；命令以你的权限运行，只读模式也管不住它，看清楚再点。",
                               "muted"))
         self.body.addLayout(notes)

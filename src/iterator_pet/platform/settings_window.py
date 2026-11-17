@@ -160,8 +160,16 @@ class SettingsWindow(FramedWindow):
                 self._refresh_grants()
                 revoke = QPushButton("撤回选中授权")
                 revoke.clicked.connect(self._revoke_grant)
+                add = QPushButton("添加授权文件夹…")
+                add.clicked.connect(lambda: self._add_grant())
+                buttons = QWidget()
+                row = QHBoxLayout(buttons)
+                row.setContentsMargins(0, 0, 0, 0)
+                row.addWidget(add)
+                row.addWidget(revoke)
+                row.addStretch(1)
                 page.addRow("授权文件夹", self.grant_picker)
-                page.addRow("", revoke)
+                page.addRow("", buttons)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -186,6 +194,28 @@ class SettingsWindow(FramedWindow):
             if not row["active"]:
                 expiry += "（已过期）"
             self.grant_picker.addItem(f"{row['path']}｜{expiry}", row["path"])
+
+    def _add_grant(self, folder: str | None = None) -> None:
+        """设置里自己添加一个授权文件夹（弹目录选择框）。不合规的（盘符、用户目录、系统位置…）在状态栏说原因。"""
+        from ..brain.habits.grants import GrantError
+
+        grants = getattr(self.window, "grants", None)
+        if grants is None:
+            return
+        if folder is None:
+            folder = QFileDialog.getExistingDirectory(self, "添加授权文件夹")
+        if not folder:
+            return
+        try:
+            row = grants.add(folder, source="user")
+        except GrantError as exc:
+            self.status.setText(f"不能授权这个位置：{exc}")
+            return
+        self._refresh_grants()
+        index = self.grant_picker.findData(row["path"])
+        if index >= 0:
+            self.grant_picker.setCurrentIndex(index)
+        self.status.setText(f"已授权：{row['path']}")
 
     def _revoke_grant(self) -> None:
         grants = getattr(self.window, "grants", None)
@@ -232,7 +262,7 @@ class SettingsWindow(FramedWindow):
         row = QHBoxLayout(holder)
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(edit, 1)
-        pick = QPushButton("选…")
+        pick = QPushButton("浏览…")
 
         def choose():
             folder = QFileDialog.getExistingDirectory(self, "选文件夹", edit.text())

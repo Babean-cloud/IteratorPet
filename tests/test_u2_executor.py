@@ -266,3 +266,15 @@ def test_outputs_are_capped_and_reach_the_director(rig):
     assert any("产物" in line for line in director.context.activity)
     director.task_finished("只是查了资料", True)
     assert "产物" not in director._extra_obs["task_result"]
+
+
+def test_confirm_card_scope_text_matches_reality_and_uses_browse_label():
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from iterator_pet.platform.chat_window import TaskConfirm
+
+    card = TaskConfirm("x", "C:/work", "#8cf", None)
+    texts = [one.text() for one in card.findChildren(QLabel)]
+    assert any("读：这个文件夹、习惯笔记、授权文件夹" in t for t in texts) and not any("只能碰" in t for t in texts)
+    assert any(b.text() == "浏览…" for b in card.findChildren(QPushButton))
+    card.close()

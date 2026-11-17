@@ -219,3 +219,19 @@ def test_settings_lists_and_revokes_grant(tmp_path, monkeypatch):
     assert not grants.rows and panel.grant_picker.count() == 0
     panel.close()
 
+
+
+def test_settings_adds_grant_and_explains_refusal(tmp_path, monkeypatch):
+    from iterator_pet.config import Config
+    from iterator_pet.platform.settings_window import SettingsWindow
+
+    _, _, folder, grants = setup(tmp_path)
+    monkeypatch.setattr("iterator_pet.platform.autostart.enabled", lambda: False)
+    panel = SettingsWindow(SimpleNamespace(config=Config(), character="pebbles", grants=grants))
+    assert panel.grant_picker.count() == 0
+    panel._add_grant(str(folder))
+    assert panel.grant_picker.count() == 1 and panel.grant_picker.currentData() == str(folder)
+    assert grants.rows[0]["source"] == "user"
+    panel._add_grant(str(Path(folder).anchor))                 # 整个盘符：拒绝并说原因
+    assert len(grants.rows) == 1 and "盘符" in panel.status.text()
+    panel.close()
