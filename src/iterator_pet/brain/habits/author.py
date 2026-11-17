@@ -124,13 +124,18 @@ def _skill_name(skill_md: str) -> str:
 
 
 def author(client, character: str, user_text: str, existing: dict | None = None,
-           *, name: str = "", taken=(), day_cap: int = 0) -> AuthorResult:
+           *, name: str = "", taken=(), day_cap: int = 0, confirmed: dict | None = None) -> AuthorResult:
     """``existing``：改已有习惯时 ``{"name", "skill_md", "habit_json", "requests"}``；新建传 None。
 
     ``character`` 目前不用（作者不开口，口吻在导演那边套）；留着签名，将来让命名 / 措辞带点角色味时不用改调用处。
     """
     update = existing is not None
     payload = {"user_said": user_text}
+    if confirmed is not None:
+        # H18：用户口头确认过的方案。来源写明：方案是上一轮对话里向用户提议、用户当面看过并回复确认的
+        payload["confirmed_plan"] = {
+            "source": f"上一轮你向用户提议了下面这个方案，用户回复「{user_text[:40]}」确认",
+            "brief": confirmed.get("brief", ""), "plan": confirmed.get("plan", "")}
     if update:
         payload.update(request_history=existing.get("requests", ""), existing_skill_md=existing["skill_md"],
                        existing_habit_json=existing["habit_json"],

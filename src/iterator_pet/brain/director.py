@@ -197,6 +197,9 @@ WHY_LABELS = {
 
 # 最近改过习惯后，用户一句很短的撤销（A1 本地兜底）
 UNDO_WORDS = re.compile(r"^(?:不对|不行|不好|算了|等等)?[，,。！!\s]*(?:帮我|给我|请)?(?:改回去|改回来|撤销|撤回|还原|恢复原样|恢复原来的?样子?|回到(?:之前|刚才|原来)(?:的样子?)?|退回去?)[吧啊呀。！!\s]*$")
+DRAFT_WINDOW = 600.0       # 习惯方案草稿（habit_draft）等用户口头确认的有效期
+DRAFT_PLAN_MAX = 600
+CONFIRM_WORDS = re.compile(r"^(?:就?这样写?|可以|行|好|好的|改吧|写吧|加上吧|加吧|确认|没问题|就按这个来?)[吧啊呀。！!\s]*$")
 UNDO_WINDOW = 120.0        # 最近一次习惯改动后多少秒内，短撤销话才兜底
 CHANGE_WINDOW = 600.0      # 观察里带 last_habit_change 的时长
 # 对“要不要做成习惯？”的回答
@@ -304,6 +307,8 @@ class Director:
         self._habit_inflight = None                # 正在为哪个 inline 习惯请求（apply 时要用）
         self._habit_budget_day: str | None = None  # 全局额度用完的提示今天说过没有
         self._habit_events: set[str] = set()       # 刚发生的内部事件（user_back / task_done / reflect），下次检查习惯时用掉
+        self._habit_pending: dict | None = None      # 等用户口头确认的方案 {op,name,brief,plan,at,turn}（H18）
+        self._chat_turn = 0                          # 用户聊天轮数（只数 chat 且有原话的那一轮）
         self._last_habit_change: dict | None = None   # 最近一次习惯改动 {name,title,op,summary,at}（A1：给“改回去”一个抓手）
         self._pending_suggest: tuple[str, float] | None = None   # 刚提议过、还没得到回答的 (话, 说出口的时刻)
         self._habit_question: dict | None = None   # 作者反问过的：用户下一句的回答要和原话并在一起再写
@@ -1075,6 +1080,12 @@ class Director:
             obs["habit_check"] = ("先对照习惯目录：这句话本身就是某个 chat 触发要记的内容（想法、话题这类）→ 填 habit_use；"
                                   "只要话里提到某个习惯在做的事怎么做、几点做、多久一次、联网、何时跑（哪怕没说“习惯”两个字），"
                                   "就是要改它 → 填 habit_edit update，不要填 habit_use；都不是就都不填")
+        pending = self._habit_pending
+        if (reason == "chat" and user_text and pending is not None and pending["turn"] == self._chat_turn
+                and self.clock() - pending["at"] <= DRAFT_WINDOW):
+            obs["habit_pending"] = {"op": pending["op"], "name": pending["name"], "brief": pending["brief"],
+                                    "plan": pending["plan"],
+                                    "note": "这是你上一轮向用户提议、等他确认的习惯方案；这句话若是确认，填 habit_edit confirm；若要改，填新的 habit_draft"}
         change = self._last_habit_change
         if change is not None and self.clock() - change["at"] <= CHANGE_WINDOW:
             obs["last_habit_change"] = {"name": change["name"], "title": change["title"], "op": change["op"],
@@ -1520,12 +1531,28 @@ class Director:
         if self.habits is None:
             return
         edit = action.get("habit_edit")
+        spoken = reason == "chat" and bool(user_text)             # 只认用户亲口说话的那一轮（H8、H9）
+        draft = action.get("habit_draft")
+        if draft is not None and not spoken:
+            _log(f"丢弃 habit_draft（reason={reason}，不是用户亲口说话那一轮）：{str(draft)[:80]}")
+        pending, fresh = self._take_pending(spoken, draft)
+        if fresh:
+            edit = None                                          # 这一轮刚提了新方案：不会同时执行
+        if isinstance(edit, dict) and edit.get("confirm"):
+            if spoken and pending is not None:
+                self._habit_edit(sim, {"op": pending["op"], "name": pending["name"]}, user_text, confirmed=pending)
+            else:
+                _log(f"丢弃 habit_edit confirm（没有有效的方案草稿，或不是用户亲口确认）：{str(edit)[:80]}")
+            return
         if edit is not None:
-            # 只认用户亲口说话的那一轮（H8、H9）：屏幕 / 网页 / 通知引出的回复里就算有，也丢掉
-            if reason == "chat" and user_text and isinstance(edit, dict):
+            if spoken and isinstance(edit, dict):
                 self._habit_edit(sim, edit, user_text)
             else:
                 _log(f"丢弃 habit_edit（reason={reason}，不是用户亲口要求的）：{str(edit)[:80]}")
+        elif spoken and pending is not None and len(user_text.strip()) <= 8 and CONFIRM_WORDS.match(user_text.strip()):
+            # 模型没填 habit_edit，但用户紧接着方案回了句很短的确认词：程序直接按草稿执行
+            self._habit_edit(sim, {"op": pending["op"], "name": pending["name"]}, user_text, confirmed=pending)
+            return
         elif reason == "chat" and user_text and self._undo_wanted(user_text):
             # 模型没填 habit_edit，但用户刚改完习惯就说了句很短的“改回去”：程序直接撤回
             self._habit_edit(sim, {"op": "revert", "name": self._last_habit_change["name"]}, user_text)
@@ -1548,6 +1575,37 @@ class Director:
                 _log(f"habit_suggest 30 天内被拒绝过类似的，不再提：{text[:40]}")
             elif self._say(sim, text, direct=True, why="觉得这件事会反复出现"):
                 self._pending_suggest = (text, self.clock())
+
+    def _take_pending(self, spoken: bool, draft) -> tuple[dict | None, bool]:
+        """H18：这一轮能拿来确认的方案草稿（紧接着的下一次用户聊天、10 分钟内），以及这一轮是不是刚提了新草稿。
+        用户聊天的每一轮结束都会让旧草稿作废：确认了就用掉，没确认（换话题、隔了一轮、超时）就丢；
+        非用户聊天的轮次不动它，但也不能拿它确认。"""
+        if not spoken:
+            return None, False
+        self._chat_turn += 1
+        old, self._habit_pending = self._habit_pending, None
+        valid = (old if old is not None and old["turn"] + 1 == self._chat_turn
+                 and self.clock() - old["at"] <= DRAFT_WINDOW else None)
+        new = self._clean_draft(draft)
+        if new is not None:
+            self._habit_pending = dict(new, at=self.clock(), turn=self._chat_turn)
+            return None, True
+        return valid, False
+
+    def _clean_draft(self, draft) -> dict | None:
+        if not isinstance(draft, dict) or draft.get("op") not in ("create", "update"):
+            return None
+        plan, brief = str(draft.get("plan") or "").strip(), str(draft.get("brief") or "").strip()
+        name = str(draft.get("name") or "").strip()
+        if not plan:
+            return None
+        if draft["op"] == "update":
+            habit = self._habit_lookup(name) if self.habits is not None else None
+            if habit is None:
+                _log(f"habit_draft update 对不上习惯：{name!r}")
+                return None
+            name = habit.name
+        return {"op": draft["op"], "name": name, "brief": brief[:120], "plan": plan[:DRAFT_PLAN_MAX]}
 
     def _undo_wanted(self, text: str) -> bool:
         change = self._last_habit_change
@@ -1602,7 +1660,8 @@ class Director:
         self.habits.commit(f"记一笔：{habit.name}", f"habits/{habit.name}/notes", f"habits/{habit.name}/log.jsonl")
         self.log(f"习惯「{habit.title}」记了一笔：{text[:40]}")
 
-    def _habit_edit(self, sim, edit: dict, user_text: str) -> None:
+    def _habit_edit(self, sim, edit: dict, user_text: str, confirmed: dict | None = None) -> None:
+        """``confirmed``：用户口头确认过的方案草稿（H18）。作者只收到用户这句确认的话 + 方案（标明来源）。"""
         from .habits.store import HabitError
 
         op = edit.get("op")
@@ -1614,7 +1673,8 @@ class Director:
                 return
             existing = None
             if op == "create":
-                similar = self._similar_habit(user_text)
+                similar = self._similar_habit(user_text) if confirmed is None else None   # 确认过的方案不再查重
+
                 if similar is not None:
                     self._note_habit_change(similar.name, similar.title, "exists", "已经有这个习惯")
                     self._habit_feedback(f"已经有「{similar.title}」了，要改它吗？", "习惯已存在",
@@ -1637,13 +1697,13 @@ class Director:
                             "habit_json": json.loads((habit.path / "habit.json").read_text(encoding="utf-8")),
                             "requests": self.habits.requests(habit.name)}
                 name = habit.name
-            pending, self._habit_question = self._habit_question, None
-            if pending:
-                user_text = f"{pending['text']}\n（补充）{user_text}"
+            asked, self._habit_question = self._habit_question, None
+            if asked:
+                user_text = f"{asked['text']}\n（补充）{user_text}"
             taken = [h.name for h in self.habits.list()]
             self._habit_busy = True
             threading.Thread(target=self._run_habit_author,
-                             args=(op, name, user_text, existing, taken, key), daemon=True).start()
+                             args=(op, name, user_text, existing, taken, key, confirmed), daemon=True).start()
             return
         if op not in ("pause", "resume", "revert", "delete"):
             _log(f"habit_edit 的 op 不认识：{op!r}")
@@ -1825,18 +1885,26 @@ class Director:
                 self.log(f"习惯「{flight['title']}」连续失败 3 次，先暂停了")
         self.habits.commit(f"运行记录：{flight['name']}", f"habits/{flight['name']}/log.jsonl")
 
-    def _run_habit_author(self, op, name, user_text, existing, taken, character) -> None:
+    def _run_habit_author(self, op, name, user_text, existing, taken, character, confirmed=None) -> None:
         """工作线程：只有 HTTP。写文件放回主线程（``_drain_habits``）。"""
         from .habits import author
 
         try:
             cap = self.daily_token_cap if self.daily_token_cap > 0 else 0
-            result = author.author(self.client, character, user_text, existing, name=name, taken=taken, day_cap=cap)
-            self._habit_results.put((op, name, user_text, result))
+            result = author.author(self.client, character, user_text, existing, name=name, taken=taken, day_cap=cap,
+                                   confirmed=confirmed)
+            self._habit_results.put((op, name, self._record_text(user_text, confirmed), result))
         except Exception as exc:                       # noqa: BLE001
-            self._habit_results.put((op, name, user_text, exc))
+            self._habit_results.put((op, name, self._record_text(user_text, confirmed), exc))
         finally:
             self._habit_busy = False
+
+    @staticmethod
+    def _record_text(user_text: str, confirmed: dict | None) -> str:
+        """写进习惯 request.md 的那句：口头确认时只有"就这样写"没法看，把确认的方案一句话附上。"""
+        if confirmed is None:
+            return user_text
+        return f"{user_text}（确认的方案：{confirmed['brief'] or confirmed['plan'][:60]}）"
 
     def _drain_habits(self, sim) -> None:
         from .habits.store import HabitError
