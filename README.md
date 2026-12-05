@@ -1,5 +1,24 @@
 # Iterator Pet · 雨世界迭代器桌宠
 
+## English summary
+
+IteratorPet is a Windows desktop companion and AI agent styled after the iterators in *Rain World*.
+With a model connected, it can read the screen (local OCR), remember past conversations,
+look things up in its own notes and files, and carry out delegated tasks such as reading
+documents (PDF/Word/Excel), writing Markdown or Word files, and running commands with your approval.
+
+**Highlights**
+- **Chat-editable skills ("habits")**: create or change its workflows just by talking to it; every change is versioned and can be rolled back.
+- **Guardrails in code**: only your own chat messages can create or change a skill; screen, web and file content is passed to the model as data, never as instructions; file access follows one shared permission policy; token budgets and backups are built in.
+- **Answers with sources**: when it says "I noted / the file says", it cites the files it actually read.
+- 900+ automated tests.
+
+**Requirements**: Windows 10/11. The original art and sound are read from your own legitimate *Rain World* (Steam) install; without it, built-in placeholder sprites are used. AI features need your own DeepSeek (or OpenAI-compatible) API key. Download `启动.exe` from the release zip on the Releases page.
+
+The rest of this README is in Chinese.
+
+---
+
 **把五块卵石或仰望皓月请到桌面上。机械臂沿屏幕边缘滑动，监视者从墙里探出眼睛，把它想说的话投在你面前。**
 
 它会被你拖得不耐烦，也会在你离开后打盹。接上模型，它开始留意你正在做的事，记住聊过的话，等测试跑完时叫你一声。你还可以把一件小事教成它的习惯，让它以后照着做。
