@@ -94,7 +94,8 @@ def _selftest(out: Path) -> int:
     def grants():
         # 全部文件和授权表都放临时目录；不读取真实配置或用户工作区。
         from iterator_pet.brain.habits.grants import GrantStore
-        from iterator_pet.brain.habits.files import HabitFiles
+        from iterator_pet.brain.habits.files import EnvBinding, HabitFiles
+        from iterator_pet.brain.tools.paths import Env
 
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -105,9 +106,10 @@ def _selftest(out: Path) -> int:
             store = GrantStore(base / "grants.json")
             store.add(folder)
             files = HabitFiles(root, store)
+            bind = EnvBinding(Env(root, None, store), "habit", "grants", "selftest")
             target = folder / "selftest.txt"
-            files.write(str(target), "旧版本")
-            files.write(str(target), "新版本")
+            files.write(str(target), "旧版本", bind)
+            files.write(str(target), "新版本", bind)
             backups = list((root / ".history/grants").rglob("*.bak"))
             assert target.read_text(encoding="utf-8") == "新版本"
             assert len(backups) == 1 and backups[0].read_text(encoding="utf-8") == "旧版本"
@@ -116,7 +118,7 @@ def _selftest(out: Path) -> int:
                 mode = "Send2Trash"
             except ImportError:
                 mode = ".trash"
-            files.delete(str(target))
+            files.delete(str(target), bind)
             assert not target.exists()
             if mode == ".trash":
                 copies = list((root / ".trash/grants").rglob("selftest.txt"))

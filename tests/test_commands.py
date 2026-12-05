@@ -61,6 +61,8 @@ def test_char_and_park():
     with pytest.raises(cmd.CommandError):
         cmd.parse("/char 猫")
     assert cmd.SIDE_WORDS[cmd.parse("/park 左").text] == "left"
+    assert cmd.SIDE_WORDS[cmd.parse("/park 左上").text] == "top-left"
+    assert cmd.SIDE_WORDS[cmd.parse("/park 右下角").text] == "bottom-right"
     with pytest.raises(cmd.CommandError):
         cmd.parse("/park 中间")
 

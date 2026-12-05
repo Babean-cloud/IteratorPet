@@ -49,7 +49,7 @@ COMMANDS = (
     Spec("places", "/places", "列出它记下的地点和别名（用户确认过的）"),
     Spec("forget", "/forget 名字", "忘掉一个地点或别名"),
     Spec("char", "/char [卵石|月]", "换角色；不写就换成另一个", aliases=("swap",)),
-    Spec("park", "/park 左|右|上|下|自由", "去某条边待着"),
+    Spec("park", "/park 左|右|上|下|左上|右上|左下|右下|自由", "去某条边或某个角落待着"),
     Spec("reflect", "/reflect", "现在反思一次"),
     Spec("chat", "/chat", "打开完整的对话窗口"),
     Spec("help", "/help", "列出所有命令", aliases=("?",)),
@@ -62,6 +62,10 @@ CHARACTER_WORDS = {"pebbles": "pebbles", "卵石": "pebbles", "五块卵石": "p
                    "仰望皓月": "past_moon", "lttm": "past_moon", "past_moon": "past_moon"}
 SIDE_WORDS = {"left": "left", "左": "left", "左边": "left", "right": "right", "右": "right", "右边": "right",
               "top": "top", "上": "top", "上边": "top", "bottom": "bottom", "下": "bottom", "下边": "bottom",
+              "top-left": "top-left", "左上": "top-left", "左上角": "top-left",
+              "top-right": "top-right", "右上": "top-right", "右上角": "top-right",
+              "bottom-left": "bottom-left", "左下": "bottom-left", "左下角": "bottom-left",
+              "bottom-right": "bottom-right", "右下": "bottom-right", "右下角": "bottom-right",
               "free": None, "自由": None, "满屏": None}
 
 
@@ -147,7 +151,7 @@ def _check(command: Command) -> None:
     elif command.name == "char" and command.text and character_of(command.text) is None:
         raise CommandError("只有 卵石 / 月 两个。")
     elif command.name == "park" and command.text.strip().lower() not in SIDE_WORDS:
-        raise CommandError("写法：/park 左|右|上|下|自由")
+        raise CommandError("写法：/park 左|右|上|下|左上|右上|左下|右下|自由")
 
 
 def work_mode(command: Command) -> str:
